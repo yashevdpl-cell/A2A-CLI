@@ -1,8 +1,24 @@
-# A2A CLI (Multi-CLI Developer + Reviewer & Tester)
+<p align="center">
+  <img src="vscode_extension/assets/banner.png" alt="A2A Multi-CLI Orchestrator" width="100%" />
+</p>
 
-A dynamic, multi-CLI, multi-model **Developer–Reviewer–Tester orchestration system** that works **inside VS Code split terminals OR any standalone terminal** (Windows Terminal split-panes, PowerShell, tmux, JetBrains, Cursor, Windsurf, and `a2a tui`), across any project folder on your machine.
+<h1 align="center">A2A Multi-CLI Orchestrator</h1>
 
-Supports **7 built-in CLIs** (**Agy**, **Codex**, **Copilot CLI**, **MiniMax (`mcode`)**, **Gemini CLI**, **Kilo Code (`kilo`)**, **Claude Code**) plus custom CLIs via `~/.gemini/config/custom_providers.json`, with cached auth/model discovery, an interactive fuzzy picker, 1-line role switching, an interactive Textual TUI (`a2a tui`), themeable Rich CLI output (`a2a theme`), and a React/Vite VS Code Command Center Dashboard.
+<p align="center">
+  <strong>Autonomous Multi-CLI Developer + Reviewer &amp; Tester Orchestration Inside VS Code &amp; Terminal</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/VS%20Code-yashnanda.a2a--orchestrator-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="VS Code Extension" />
+  <img src="https://img.shields.io/badge/Python-%3E%3D3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python >= 3.11" />
+  <img src="https://img.shields.io/badge/CLIs-7%20Supported-10B981?style=for-the-badge" alt="7 Supported CLIs" />
+  <img src="https://img.shields.io/badge/Themes-8%20Quiet%20Luxury-8B5CF6?style=for-the-badge" alt="8 Quiet Luxury Themes" />
+  <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge" alt="MIT License" />
+</p>
+
+---
+
+Pair **any** supported AI coding CLI as **Developer** with **any** other CLI as **Reviewer & Tester** in live side-by-side VS Code terminals or standalone terminals (`a2a tui`). When the Developer finishes a coding turn, A2A automatically splits a Reviewer pane, audits against `.workflow/requirement.md`, writes & executes real tests, protects source files with SHA-256, and loops until approved.
 
 ```text
 +-------------------------------------------------------------------+
@@ -22,47 +38,63 @@ Supports **7 built-in CLIs** (**Agy**, **Codex**, **Copilot CLI**, **MiniMax (`m
 
 ---
 
+## Quick Start
+
+### Option 1: Zero-Setup VS Code Extension (Recommended)
+1. Install **`A2A Multi-CLI Orchestrator`** (`yashnanda.a2a-orchestrator`) from VS Code Marketplace, or install `vscode_extension/a2a-orchestrator-0.2.0.vsix` (**Extensions → `...` → Install from VSIX...**).
+2. Ensure **Python `>= 3.11`** and at least one supported AI CLI (`agy`, `codex`, `claude`, `copilot`, `gemini`, `mcode`, `kilo`) are on your `PATH`.
+3. Reload VS Code — the extension **automatically** deploys the bundled Python runtime to `~/.gemini/config/hooks/`, detects your installed CLIs, and arms native hooks.
+4. Click **A2A** in the bottom-right status bar (`Ctrl+Alt+A D` / `Cmd+Alt+A D`) to open the **Control Dashboard**.
+
+### Option 2: From Source (Contributors / CLI-First)
+```powershell
+# 1. Deploy scripts, shims, active hooks, and VS Code extension globally
+python -B cli/a2a_toggle.py sync
+
+# 2. Verify installation health
+a2a doctor
+
+# 3. Interactive fuzzy CLI & model setup (or quick-switch in 1 line)
+a2a setup
+a2a use claude codex
+a2a use codex:luna@low agy:hydrogen-medium
+
+# 4. Start coding in any project folder
+a2a dev
+```
+
+Optional editable package install (adds `textual` + `rich` for full-screen `a2a tui`):
+```powershell
+pip install -e ".[tui]" --no-build-isolation
+```
+
+---
+
+## Supported AI CLIs
+
+Supports **7 built-in CLIs** plus custom CLIs via `~/.gemini/config/custom_providers.json`, with cached auth/model discovery, interactive fuzzy pickers, 1-line role switching, an interactive Textual TUI (`a2a tui`), and a React/TypeScript VS Code Control Dashboard (`8` Quiet Luxury themes).
+
+| Provider CLI | Developer | Reviewer | Turn Detection & Handoff | Native Launch Command |
+| :--- | :---: | :---: | :--- | :--- |
+| **Agy** | `✓` | `✓` | Native Stop hook (`hooks.json`) | `agy --mode auto` |
+| **Codex** | `✓` | `✓` | Native `codex_turn_done.py` Stop hook | `codex` |
+| **Claude Code** | `✓` | `✓` | Native `settings.json` Stop hook | `claude` |
+| **Copilot CLI** | `✓` | `✓` | Hook + session transcript monitor | `copilot --allow-all-tools` |
+| **Gemini CLI** | `✓` | `✓` | Async `AfterAgent` hook + Right pane status | `gemini --approval-mode yolo` |
+| **MiniMax (`mcode`)** | `✓` | `✓` | Live PTY prompt + async hook handoff | `mcode` |
+| **Kilo Code** | `✓` | `✓` | `session.idle` plugin (`a2a_review.js`) | `kilo --auto` |
+
+---
+
 ## Core Principles
 
 1. **Everything Inside VS Code:** Automatically opens and reuses split Reviewer panes inside your active VS Code window—never external popup windows.
 2. **Strict Role Separation:**
    - **Developer CLI:** Creates `.workflow/requirement.md`, writes/fixes application source code only, and **never** generates test files, runs tests, or performs manual CLI verification runs.
    - **Reviewer CLI:** Independently audits code against `.workflow/requirement.md`, creates tests **only** under `.workflow/generated_tests/`, executes tests with validated evidence (`command`, `exit_code`, `passed + failed + skipped == executed`, plus optional host `test_command`), and cannot alter source files (protected via external backups under `~/.gemini/config/review_backups/` and crash-safe SHA-256 restore).
-3. **Any Developer -> Any Reviewer Loop:** Sync hooks (`agy`, `codex`, `copilot`, `gemini`, `kilocode`, `claude`) and fast async handoff (`minimax`, respecting its 10s Stop hook cap) loop automatically without `/exit` until `approved`.
+3. **Any Developer → Any Reviewer Loop:** Sync hooks (`agy`, `codex`, `copilot`, `gemini`, `kilocode`, `claude`) and fast async handoff (`minimax`, respecting its 10s Stop hook cap) loop automatically without `/exit` until `approved`.
 4. **Unlimited Dynamic Iterations:** `max_iterations = 0` by default (unlimited until approved or user clarification is needed).
 5. **Fast & Quota-Safe:** 24h healthy / 5m negative provider cache makes `a2a on` instant (`~300 ms`), 0-quota `ast.parse` / JSON preflight checks catch syntax errors before calling Reviewers, and `CODEX_HOOK_MOCK=1` runs tests with zero API usage.
-
----
-
-## Quick Start
-
-```powershell
-# 1. Deploy scripts, .cmd shims, active hooks, and VS Code extension globally
-python -B a2a_toggle.py sync
-
-# 2. Verify installation health
-a2a doctor --source C:\Users\Yash-Nanda\Downloads\a2a_cli
-
-# 3. Interactive fuzzy CLI & model setup (or first-time `a2a on`)
-a2a setup
-
-# 4. Enable A2A immediately anytime (<0.3s using saved config)
-a2a on
-
-# 5. Quick-switch CLIs/models in 1 line or swap roles
-a2a use minimax kilo
-a2a use codex:luna@low agy:hydrogen-medium
-a2a swap
-
-# 6. Start coding in any project folder
-a2a dev
-```
-
-Optional editable package install:
-
-```powershell
-pip install -e . --no-build-isolation
-```
 
 ---
 
@@ -99,12 +131,12 @@ pip install -e . --no-build-isolation
 ## Project Layout
 
 ```text
-a2a_cli/
-├── README.md                  # Quick start, CLI reference & repo layout
+A2A-CLI/
+├── README.md                  # Project overview, quick start & CLI reference
 ├── pyproject.toml             # Python >= 3.11 packaging & script entry points
-├── .gitignore                 # Ignores __pycache__, .workflow/, build artifacts
+├── .gitignore                 # Ignores __pycache__, .workflow/, bundled_cli/, *.vsix
 ├── .vscode/
-│   └── tasks.json             # `Start A2A Split Terminals` compound VS Code task (`a2a dev` + `codex-watch`)
+│   └── tasks.json             # `Start A2A Split Terminals` compound VS Code task
 ├── cli/                       # Terminal CLI, hooks, coordinator & Studio TUI
 │   ├── providers.py           # Extensible CLI adapters (Agy, Codex, Copilot, MiniMax, Gemini, Kilo, Claude, custom)
 │   ├── a2a_toggle.py          # `a2a` management CLI, fuzzy picker, hook sync & interactive dev launcher
@@ -122,10 +154,12 @@ a2a_cli/
 │       ├── tui.tcss           # Responsive single-screen Textual stylesheet
 │       └── widgets.py         # Header banner, pipeline bar, agent/integrity cards & audit tables
 ├── vscode_extension/
-│   ├── README.md              # VS Code extension guide
-│   ├── package.json           # `a2a-codex-bridge` v0.2.0 manifest
-│   ├── extension.js           # Theme-synced animated status bar, Webview host, split-pane launcher & async delivery
-│   ├── assets/                # Extension icon & README banner images
+│   ├── README.md              # VS Code Marketplace page & extension guide
+│   ├── LICENSE                # MIT License
+│   ├── package.json           # `yashnanda.a2a-orchestrator` v0.2.0 manifest
+│   ├── extension.js           # Auto-sync, cross-platform bridge, theme-synced status bar & split-pane launcher
+│   ├── scripts/bundle_cli.js  # Packages `cli/` into `bundled_cli/` for self-contained VSIX builds
+│   ├── assets/                # Extension icon (`icon.png`) & hero banner (`banner.png`)
 │   ├── media/                 # Pre-built production dashboard bundle (`dashboard.js`, `dashboard.css`)
 │   └── dashboard/             # React + TypeScript + Vite Command Center source + Vitest (`8` Quiet Luxury themes)
 ├── tests/
@@ -146,6 +180,7 @@ a2a_cli/
 ---
 
 ## Runtime Requirements
+
 - **Python:** `>= 3.11` (core orchestration uses stdlib only; optional `textual>=4.0` and `rich>=13.0` via `pip install -e ".[tui]"` enable the full-screen `a2a tui` Studio and rich CLI visuals, with automatic plain fallback)
-- **VS Code Extension:** `local.a2a-codex-bridge` (`0.2.0`) with pre-built assets in `vscode_extension/media/` (`Node.js` required only if rebuilding `vscode_extension/dashboard/`)
+- **VS Code Extension:** `yashnanda.a2a-orchestrator` (`0.2.0`) with bundled Python CLI & pre-built assets in `vscode_extension/media/` (`Node.js` required only if rebuilding `vscode_extension/dashboard/` or packaging `.vsix`)
 - **Supported CLIs:** `agy`, `codex`, `copilot`, `mcode` (MiniMax), `gemini`, `kilo`/`kilocode`, `claude`, plus custom CLIs
