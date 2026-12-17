@@ -923,8 +923,9 @@ function sendPromptToTerminal(terminal, text) {
     vscode.window.showWarningMessage('A2A: Could not deliver prompt — target terminal is closed.');
     return false;
   }
-  const payload = String(text || '').replace(/[\r\n]+$/, '');
+  const payload = String(text || '').replace(/[\r\n]+/g, ' ').trim();
   const prev = terminalSendQueues.get(terminal) || Promise.resolve();
+  const enterDelayMs = Math.min(1200, 650 + Math.floor(payload.length / 2));
   const next = prev
     .catch(() => undefined)
     .then(
@@ -938,21 +939,42 @@ function sendPromptToTerminal(terminal, text) {
               return;
             }
             terminal.show(true);
-            terminal.sendText(payload, false);
             setTimeout(() => {
               try {
-                if (terminal.exitStatus === undefined && vscode.window.terminals.includes(terminal)) {
-                  terminal.sendText('\r', false);
-                  resolve(true);
+                if (terminal.exitStatus !== undefined || !vscode.window.terminals.includes(terminal)) {
+                  logLine('Aborted queued prompt delivery: target terminal closed before text write.');
+                  resolve(false);
                   return;
                 }
-                logLine('Aborted Enter keystroke: target terminal closed mid-send.');
-                resolve(false);
+                terminal.sendText(payload, false);
+                setTimeout(() => {
+                  try {
+                    if (terminal.exitStatus === undefined && vscode.window.terminals.includes(terminal)) {
+                      terminal.sendText('\r', false);
+                      setTimeout(() => {
+                        try {
+                          if (terminal.exitStatus === undefined && vscode.window.terminals.includes(terminal)) {
+                            terminal.sendText('\r', false);
+                          }
+                        } catch {
+                          // Ignore secondary Enter failure.
+                        }
+                        resolve(true);
+                      }, 250);
+                      return;
+                    }
+                    logLine('Aborted Enter keystroke: target terminal closed mid-send.');
+                    resolve(false);
+                  } catch (err) {
+                    logLine(`Error completing terminal prompt send: ${err && err.message ? err.message : err}`);
+                    resolve(false);
+                  }
+                }, enterDelayMs);
               } catch (err) {
-                logLine(`Error completing terminal prompt send: ${err && err.message ? err.message : err}`);
+                logLine(`Error writing prompt to terminal: ${err && err.message ? err.message : err}`);
                 resolve(false);
               }
-            }, 450);
+            }, 150);
           } catch (err) {
             logLine(`Error sending prompt to terminal: ${err && err.message ? err.message : err}`);
             vscode.window.showWarningMessage('A2A: Failed to deliver prompt to active terminal.');
