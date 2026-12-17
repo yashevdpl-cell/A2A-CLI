@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="A2A Multi-CLI Orchestrator" width="100%" />
+</p>
+
 <h1 align="center">A2A Multi-CLI Orchestrator</h1>
 
 <p align="center">

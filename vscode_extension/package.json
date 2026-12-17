@@ -5,6 +5,10 @@
   "version": "0.2.0",
   "publisher": "yash",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yashevdpl-cell/A2A-CLI.git"
+  },
   "icon": "assets/icon.png",
   "galleryBanner": {
     "color": "#090c12",
