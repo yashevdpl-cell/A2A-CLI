@@ -21,18 +21,18 @@ from a2a_tui.themes import THEME_CATALOG, truncate_middle
 def _cli_select_options(catalogs: list[dict[str, Any]]) -> list[tuple[str, str]]:
     opts: list[tuple[str, str]] = []
     for c in catalogs:
+        if not c.get("installed"):
+            continue
         pid = str(c.get("id") or "")
         name = str(c.get("display_name") or pid)
-        if not c.get("installed"):
-            tag = "MISSING"
-        elif c.get("authenticated") is False:
+        if c.get("authenticated") is False:
             tag = "AUTH ERR"
         else:
             cnt = len(c.get("models") or [])
             tag = f"OK, {cnt} models" if cnt else "OK"
         opts.append((f"{name} ({pid}) [{tag}]", pid))
     if not opts:
-        opts.append(("Agy (agy)", "agy"))
+        opts.append(("No supported CLIs found on PATH", ""))
     return opts
 
 
@@ -117,6 +117,9 @@ class RolePickerModal(ModalScreen[dict[str, str] | None]):
 
     def compose(self) -> ComposeResult:
         cli_opts = _cli_select_options(self.catalogs)
+        valid_ids = {v for _, v in cli_opts}
+        if self._selected_cli not in valid_ids:
+            self._selected_cli = cli_opts[0][1]
         status = self._by_id.get(self._selected_cli)
         supports_eff, eff_opts = _effort_options_for(status, self._selected_cli)
         curr_eff = str(self.current_cfg.get("reasoning_effort") or "")
@@ -396,9 +399,11 @@ class SetupWizardScreen(ModalScreen[dict[str, Any] | None]):
         self.query_one("#wiz-back", Button).disabled = (step == 1)
         self.query_one("#wiz-next", Button).label = "Next: Reviewer ->" if step == 1 else "Save & Apply"
 
-        cli_id = str(cfg.get("cli") or next(iter(self._by_id), "agy"))
-        if cli_id not in self._by_id and self._by_id:
-            cli_id = next(iter(self._by_id))
+        cli_opts = _cli_select_options(self.catalogs)
+        valid_ids = {v for _, v in cli_opts}
+        cli_id = str(cfg.get("cli") or "")
+        if cli_id not in valid_ids:
+            cli_id = cli_opts[0][1]
         cli_sel = self.query_one("#wiz-cli", Select)
         cli_sel.value = cli_id
         self._sync_cli_controls(

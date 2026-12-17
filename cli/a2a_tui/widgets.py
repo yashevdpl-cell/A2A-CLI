@@ -458,10 +458,11 @@ class ProviderTable(_NavigableTable):
     def populate_catalogs(self, catalogs: list[dict[str, Any]], theme_id: str | None = None) -> None:
         self.clear()
         meta = get_theme_meta(theme_id or DARK_THEME_NAME)
-        for c in catalogs:
+        installed_catalogs = [c for c in catalogs if c.get("installed")]
+        for c in installed_catalogs:
             pid = str(c.get("id") or "")
-            is_inst = bool(c.get("installed"))
-            installed = f"{sym('✓', '+')} READY" if is_inst else f"{sym('·', '-')} MISSING"
+            is_inst = True
+            installed = f"{sym('✓', '+')} READY"
             auth_val = c.get("authenticated")
             auth_txt = (
                 f"{sym('✓', '+')} OK"

@@ -40,7 +40,12 @@ export const AgentCard: React.FC<AgentCardProps> = ({
 }) => {
   const isDev = role === 'developer';
   const prefix = isDev ? 'dev' : 'rev';
-  const selectedProv = providers.find((p) => p.id === draft.cli) || null;
+  const installedProviders = providers.filter((p) => p.installed);
+  const effectiveCli =
+    installedProviders.length > 0 && !installedProviders.some((p) => p.id === draft.cli)
+      ? installedProviders[0].id
+      : draft.cli;
+  const selectedProv = providers.find((p) => p.id === effectiveCli) || null;
   const auth = getAuthBadge(selectedProv);
   const models = selectedProv?.models || [];
   const hasCatalog = models.length > 0;
@@ -89,7 +94,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
           <select
             id={`${prefix}Cli`}
             className="select-control"
-            value={draft.cli}
+            value={effectiveCli}
             onChange={(e) => {
               onDraftChange({
                 cli: e.target.value,
@@ -104,12 +109,13 @@ export const AgentCard: React.FC<AgentCardProps> = ({
                 {draft.cli || (isDev ? 'agy' : 'codex')}
               </option>
             )}
-            {providers.map((p) => {
-              const suffix = !p.installed
-                ? ' (Not installed)'
-                : p.authenticated === false
-                  ? ' (Auth required)'
-                  : '';
+            {providers.length > 0 && installedProviders.length === 0 && (
+              <option value="" disabled>
+                No supported CLIs found on PATH
+              </option>
+            )}
+            {installedProviders.map((p) => {
+              const suffix = p.authenticated === false ? ' (Auth required)' : '';
               return (
                 <option key={p.id} value={p.id}>
                   {p.display_name}

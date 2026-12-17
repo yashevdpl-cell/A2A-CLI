@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.0"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.1"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,7 +141,7 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.0"
+    return "0.2.1"
 
 
 def _emit_json(payload: Any) -> None:
@@ -393,9 +393,9 @@ def _configure_role_interactively(
     cli_options: list[tuple[str, str]] = []
     default_cli_idx = 1
     for pid, status in catalogs.items():
-        if not status["installed"]:
-            state = "Not installed"
-        elif status["authenticated"] is False:
+        if not status.get("installed"):
+            continue
+        if status["authenticated"] is False:
             state = f"Auth required: {status['auth_detail']}"
         else:
             count = len(status.get("models") or [])
@@ -405,13 +405,13 @@ def _configure_role_interactively(
         if pid == current_role.get("cli"):
             default_cli_idx = len(cli_options)
 
+    if not cli_options:
+        raise RuntimeError("No installed AI CLIs found on PATH. Install at least one supported CLI first.")
+
     while True:
         idx = _prompt_choice(f"Select {role_name.title()} CLI", cli_options, default_cli_idx)
         chosen_pid = cli_options[idx - 1][0]
         status = catalogs[chosen_pid]
-        if not status["installed"]:
-            print(f"  [!] {status['display_name']} is not installed. Pick another CLI.")
-            continue
         if status["authenticated"] is False:
             print(f"  [!] {status['display_name']} auth error: {status['auth_detail']}")
             continue
@@ -486,20 +486,21 @@ def _configure_role_interactively(
 
 def _print_provider_table(catalogs: dict[str, dict[str, Any]]) -> None:
     print("\nDetected AI CLIs:")
-    for status in catalogs.values():
-        if not status["installed"]:
-            print(f"  - {status['display_name']:<12} NOT INSTALLED")
-        else:
-            auth = (
-                "OK"
-                if status["authenticated"] is True
-                else ("AUTH EXPIRED/MISSING" if status["authenticated"] is False else "UNVERIFIED")
-            )
-            models = status.get("models") or []
-            m_info = f"{len(models)} model(s)" if models else "manual/auto"
-            print(
-                f"  - {status['display_name']:<12} [{auth}] {m_info} -> {status['executable']}"
-            )
+    installed_rows = [status for status in catalogs.values() if status.get("installed")]
+    if not installed_rows:
+        print("  - No installed AI CLIs detected on PATH.")
+        return
+    for status in installed_rows:
+        auth = (
+            "OK"
+            if status["authenticated"] is True
+            else ("AUTH EXPIRED/MISSING" if status["authenticated"] is False else "UNVERIFIED")
+        )
+        models = status.get("models") or []
+        m_info = f"{len(models)} model(s)" if models else "manual/auto"
+        print(
+            f"  - {status['display_name']:<12} [{auth}] {m_info} -> {status['executable']}"
+        )
 
 
 def _validate_and_save_settings(
@@ -1067,6 +1068,9 @@ def _run_interactive_setup_wizard(
     except (KeyboardInterrupt, EOFError):
         print("\nA2A setup cancelled; configuration unchanged.")
         return 1
+    except RuntimeError as exc:
+        print(f"\nError: {exc}", file=sys.stderr)
+        return 1
 
     ok, msg, saved = _validate_and_save_settings(new_settings, catalogs)
     if not ok:
@@ -1548,12 +1552,20 @@ def handle_models(
             results = providers.discover_all_providers(
                 overrides, provider_ids=target_ids, refresh=refresh
             )
+        if target_ids is None:
+            results = [r for r in results if r.get("installed")]
         print_models_rich(results)
         return 0
     except Exception:
         results = providers.discover_all_providers(
             overrides, provider_ids=target_ids, refresh=refresh
         )
+        if target_ids is None:
+            results = [r for r in results if r.get("installed")]
+
+    if not results:
+        print("\nNo installed AI CLIs detected on PATH.")
+        return 0
 
     for status in results:
         print(f"\n[{status['display_name']}] ({status['id']})")
@@ -3244,7 +3256,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.0")
+            version = pkg.get("version", "0.2.1")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass

@@ -591,6 +591,10 @@ def print_error_panel(title: str, message: str, hint: str = "", stderr: bool = T
 
 def print_models_rich(results: list[dict[str, Any]]) -> None:
     """Render borderless aligned provider & accessible model catalog."""
+    if not results:
+        print("\nNo installed AI CLIs detected on PATH.")
+        return
+
     if not _rich_available():
         for status in results:
             print(f"\n[{status['display_name']}] ({status['id']})")
