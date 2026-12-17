@@ -41,7 +41,7 @@ Pair **any** AI coding CLI as **Developer** with **any** other CLI as **Reviewer
 
 ## Zero-Setup Quick Start
 
-1. **Install the extension** (`a2a-orchestrator.a2a-orchestrator` or `.vsix` via **Extensions → Install from VSIX...**).
+1. **Install the extension** (`a2a-orchestrator.a2a-multi-cli` or `.vsix` via **Extensions → Install from VSIX...**).
 2. **Ensure Python `>= 3.11`** and at least one supported AI CLI (`agy`, `codex`, `claude`, `copilot`, `gemini`, `mcode`, `kilo`) are on your `PATH`.
 3. **Reload VS Code** — on first activation, the extension **automatically**:
    - Deploys the bundled A2A runtime & hooks to `~/.gemini/config/hooks/`.
