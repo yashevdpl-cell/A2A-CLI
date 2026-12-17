@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/VS%20Code-yashnanda.a2a--orchestrator-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="VS Code Extension" />
+  <img src="https://img.shields.io/badge/VS%20Code-a2a--orchestrator-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="VS Code Extension" />
   <img src="https://img.shields.io/badge/Python-%3E%3D3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python >= 3.11" />
   <img src="https://img.shields.io/badge/CLIs-7%20Supported-10B981?style=for-the-badge" alt="7 Supported CLIs" />
   <img src="https://img.shields.io/badge/Themes-8%20Quiet%20Luxury-8B5CF6?style=for-the-badge" alt="8 Quiet Luxury Themes" />
@@ -41,7 +41,7 @@ Pair **any** supported AI coding CLI as **Developer** with **any** other CLI as 
 ## Quick Start
 
 ### Option 1: Zero-Setup VS Code Extension (Recommended)
-1. Install **`A2A Multi-CLI Orchestrator`** (`yashnanda.a2a-orchestrator`) from VS Code Marketplace, or install `vscode_extension/a2a-orchestrator-0.2.0.vsix` (**Extensions → `...` → Install from VSIX...**).
+1. Install **`A2A Multi-CLI Orchestrator`** (`a2a-orchestrator.a2a-orchestrator`) from VS Code Marketplace, or install `vscode_extension/a2a-orchestrator-0.2.0.vsix` (**Extensions → `...` → Install from VSIX...**).
 2. Ensure **Python `>= 3.11`** and at least one supported AI CLI (`agy`, `codex`, `claude`, `copilot`, `gemini`, `mcode`, `kilo`) are on your `PATH`.
 3. Reload VS Code — the extension **automatically** deploys the bundled Python runtime to `~/.gemini/config/hooks/`, detects your installed CLIs, and arms native hooks.
 4. Click **A2A** in the bottom-right status bar (`Ctrl+Alt+A D` / `Cmd+Alt+A D`) to open the **Control Dashboard**.
@@ -156,7 +156,7 @@ A2A-CLI/
 ├── vscode_extension/
 │   ├── README.md              # VS Code Marketplace page & extension guide
 │   ├── LICENSE                # MIT License
-│   ├── package.json           # `yashnanda.a2a-orchestrator` v0.2.0 manifest
+│   ├── package.json           # `a2a-orchestrator.a2a-orchestrator` v0.2.0 manifest
 │   ├── extension.js           # Auto-sync, cross-platform bridge, theme-synced status bar & split-pane launcher
 │   ├── scripts/bundle_cli.js  # Packages `cli/` into `bundled_cli/` for self-contained VSIX builds
 │   ├── assets/                # Extension icon (`icon.png`) & hero banner (`banner.png`)
@@ -182,5 +182,5 @@ A2A-CLI/
 ## Runtime Requirements
 
 - **Python:** `>= 3.11` (core orchestration uses stdlib only; optional `textual>=4.0` and `rich>=13.0` via `pip install -e ".[tui]"` enable the full-screen `a2a tui` Studio and rich CLI visuals, with automatic plain fallback)
-- **VS Code Extension:** `yashnanda.a2a-orchestrator` (`0.2.0`) with bundled Python CLI & pre-built assets in `vscode_extension/media/` (`Node.js` required only if rebuilding `vscode_extension/dashboard/` or packaging `.vsix`)
+- **VS Code Extension:** `a2a-orchestrator.a2a-orchestrator` (`0.2.0`) with bundled Python CLI & pre-built assets in `vscode_extension/media/` (`Node.js` required only if rebuilding `vscode_extension/dashboard/` or packaging `.vsix`)
 - **Supported CLIs:** `agy`, `codex`, `copilot`, `mcode` (MiniMax), `gemini`, `kilo`/`kilocode`, `claude`, plus custom CLIs

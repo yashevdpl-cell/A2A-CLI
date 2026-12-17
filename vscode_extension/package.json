@@ -3,7 +3,7 @@
   "displayName": "A2A Multi-CLI Orchestrator",
   "description": "Multi-CLI Developer + Reviewer split-terminal workflow, Webview dashboard, and live model/auth bridge for VS Code.",
   "version": "0.2.0",
-  "publisher": "yashnanda",
+  "publisher": "a2a-orchestrator",
   "license": "MIT",
   "repository": {
     "type": "git",
