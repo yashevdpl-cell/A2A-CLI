@@ -1,0 +1,67 @@
+# Architecture: Single VS Code Split-Terminal Multi-CLI Design
+
+## 1. Component & Data Flow Diagram
+
+```text
++-----------------------------------------------------------------------+
+|                    ONE VS Code Window (Project Root)                  |
+|                                                                       |
+|  +-------------------------------+  +------------------------------+  |
+|  | LEFT PANE: Developer CLI      |  | RIGHT PANE: Reviewer CLI     |  |
+|  | (Agy/Codex/Copilot/MiniMax/   |  | (Native Interactive TUI or   |  |
+|  |  Gemini/Kilo/Claude)          |  |  codex-watch headless runner)|  |
+|  |                               |  |                              |  |
+|  | 1. Writes .workflow/          |  | 4. Sees request_id signal    |  |
+|  |    requirement.md + app code  |  | 5. Audits vs requirement.md  |  |
+|  | 2. NEVER writes/runs tests or |  |    Writes tests ONLY under   |  |
+|  |    manual CLI checks          |  |    .workflow/generated_tests/|  |
+|  +---------------+---------------+  | 6. Writes audit_report.json  |  |
+|                  |                  |    & .review_done.json       |  |
+|                  | Stop/Idle Hook   +--------------+---------------+  |
+|                  v                                 ^                  |
+|  +---------------+---------------------------------+---------------+  |
+|  | Global Hook Router (~/.gemini/config/hooks/codex_stop_review.py)|  |
+|  | - Pre-turn hooks inject strict Developer-only rules             |  |
+|  | - Sync CLIs: waits for matching .review_done.json               |  |
+|  | - Async CLI (MiniMax): dispatches <1s; VS Code injects feedback |  |
+|  |   or approval notice back into live Developer terminal          |  |
+|  +-----------------------------------------------------------------+  |
++-----------------------------------------------------------------------+
+```
+
+## 2. File Layout
+
+### Global Files (Deployed via `a2a sync`)
+| File | Purpose |
+| :--- | :--- |
+| `~/.gemini/config/rules/codex_handoff.md` | Enforces strict Developer-only rules for `agy` (active only when `developer.cli == "agy"`). |
+| `~/.gemini/config/hooks.json` | Registers Agy `Stop` hook (UTF-8 without BOM). |
+| `~/.codex/hooks.json` & `hooks/codex_turn_done.py` | Codex `Stop` hook supporting both Developer handoff and Reviewer JSON capture. |
+| `~/.copilot/hooks/a2a_review.json` | Copilot `userPromptSubmitted` (Developer context) + `Stop` review hook. |
+| `~/.minimax/hooks.json` | MiniMax fast `--async-handoff` `Stop` hook (respects `mcode` 10s limit). |
+| `~/.gemini/settings.json` | Gemini CLI `BeforeAgent` (Developer context) + `AfterAgent` review hook. |
+| `~/.config/kilo/plugins/a2a_review.js` | Kilo Code `experimental.chat.system.transform` + `session.idle` plugin. |
+| `~/.claude/settings.json` | Claude Code `Stop` hook. |
+| `~/.gemini/config/a2a_config.json` | Persistent multi-CLI settings (Developer & Reviewer `cli`, `executable`, `model`, `reasoning_effort`; zero credentials). |
+| `~/.gemini/config/.provider_cache.json` | 24h healthy / 5m negative provider discovery cache for fast CLI startup. |
+| `~/.gemini/config/review_backups/` | Host-protected pre-review file backups and authoritative `_snapshot.json` keyed by `<project_hash>/<request_id>`. |
+| `~/.gemini/config/hooks/providers.py` | Extensible CLI adapter registry, auth probes, model discovery, and `STRICT_DEVELOPER_INSTRUCTIONS`. |
+| `~/.gemini/config/hooks/coordinator.py` | Shared schema, 0-quota `ast.parse`/JSON preflight, SHA-256 source integrity guard, strict audit/config validation, atomic writes, and headless loop. |
+| `~/.gemini/config/hooks/codex_stop_review.py` | Universal Stop & pre-turn hook router with `request_id` correlation, empty/zero-change skip gate, approval ack guard, and `max_iterations` support (`0` = unlimited). |
+| `~/.gemini/config/hooks/codex_watcher.py` | Standalone Right-pane watcher (`codex-watch`). |
+| `~/.gemini/config/hooks/a2a_toggle.py` | `a2a` v0.2.0 CLI (`tui`, `on`, `off`, `setup`, `use`, `swap`, `dev`, `stop`, `resume`, `reset`, `models`, `status`, `project`, `config`, `theme`, `report`, `clean`, `logs`, `doctor`, `sync`, `test`, `help`). |
+| `~/.gemini/config/hooks/a2a_tui/` | Modular Textual/Rich Studio TUI + Rich CLI presentation layer (`__init__.py`, `app.py`, `backend.py`, `cli_ui.py`, `screens.py`, `themes.py`, `tui.tcss`, `widgets.py`). |
+| `~/.gemini/config/.a2a_tui_theme`, `.a2a_cli_theme`, `.a2a_dashboard_theme` | Independent theme preference files for Studio TUI, CLI terminal output, and VS Code Dashboard + Status Bar. |
+| `~/.vscode/extensions/local.a2a-codex-bridge-0.2.0/` | VS Code extension (`extension.js`, `package.json`, `README.md`, `assets/`, pre-built `media/dashboard.{js,css}`) with theme-synced animated status bar, React Command Center, split-pane Reviewer reuse, and async Developer delivery. |
+| `~/.local/bin/a2a.cmd` & `codex-watch.cmd` | Global Windows shims generated by `a2a sync`. |
+| `~/.gemini/config/logs/a2a.log` | Rotating runtime log (1 MB max, `.1` backup) shared by hooks, watcher, CLI, and extension. |
+
+### Per-Project Runtime Files (`<project>/.workflow/`)
+- `requirement.md` — Source requirements created by Developer (or auto-captured by active `a2a dev`).
+- `config.json` — Optional overrides (`max_iterations` default `0`, `timeout`, `block_on_severities`, `preflight_checks`, `diff_scoped`, `reviewer_profile`, `test_command`).
+- `generated_tests/` — Isolated directory where the Reviewer writes and runs generated test files.
+- `audit_schema.json` — Strict JSON Schema for audit output (`verdict`, `summary`, `tests_run`, `issues`).
+- `audit_report.json` & `audit.md` — Latest structured verdict, test execution evidence, and human-readable report.
+- `session_state.json` — Explicit workflow lifecycle state (`IDLE`, `DEVELOPER_ACTIVE`, `REVIEW_PENDING`, `CHANGES_REQUESTED`, `APPROVED`, `NEEDS_USER_INPUT`, `ERROR`, `CANCELLED`, `INTERRUPTED`).
+- `history/audit_iter_<N>.json` & `.md` — Archived per-iteration reports.
+- `.watcher_heartbeat`, `.review_request.json`, `.review_pending`, `.review_done_<id>.json`, `.review_done.json`, `.a2a.lock`, `.active_pid.json`, `.stop_requested`, `.hook_state.json`, `.final_approved`, `.last_reviewed_snapshot.json`, `.pre_review_snapshot.json`, `.dev_session.json`, `.review_task_prompt.md`, `.dev_feedback_prompt.md`, `.a2a_disabled` — Atomic IPC, lock/process tracking, cancellation, snapshot, prompt handoff, and opt-out markers.

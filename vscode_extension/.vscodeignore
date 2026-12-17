@@ -1,0 +1,14 @@
+.vscode/**
+.gitignore
+dashboard/node_modules/**
+dashboard/src/**
+dashboard/index.html
+dashboard/package.json
+dashboard/package-lock.json
+dashboard/tsconfig.json
+dashboard/vite.config.ts
+dashboard/README.md
+scripts/**
+*.vsix
+**/__pycache__/**
+**/*.pyc

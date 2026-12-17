@@ -1,0 +1,532 @@
+/* A2A Studio TCSS — Obsidian Glassmorphic Cards, Balanced Rhythm, Zero Clipping */
+
+Screen {
+    background: $background;
+    color: $foreground;
+    layout: vertical;
+}
+
+#header-banner {
+    dock: top;
+    height: auto;
+    min-height: 2;
+    background: $surface;
+    padding: 0 2;
+    border-bottom: solid $border;
+}
+
+#compact-roles-bar {
+    display: none;
+    height: auto;
+    background: $surface;
+    padding: 0 2;
+    border-bottom: solid $border;
+}
+
+Screen.is-narrow #roles-pane {
+    display: none;
+}
+
+Screen.is-narrow #compact-roles-bar {
+    display: block;
+}
+
+Screen.is-too-small #body,
+Screen.is-too-small #compact-roles-bar {
+    display: none;
+}
+
+#too-small {
+    display: none;
+    width: 1fr;
+    height: 1fr;
+    content-align: center middle;
+    padding: 2;
+    color: $warning;
+}
+
+Screen.is-too-small #too-small {
+    display: block;
+}
+
+#body {
+    layout: horizontal;
+    width: 1fr;
+    height: 1fr;
+    padding: 1 2 0 2;
+}
+
+#roles-pane {
+    width: 34;
+    height: 1fr;
+    margin-right: 2;
+    overflow-y: auto;
+    scrollbar-size: 1 1;
+}
+
+Screen.is-standard #roles-pane {
+    width: 30;
+    margin-right: 1;
+}
+
+#workspace-pane {
+    width: 1fr;
+    height: 1fr;
+    layout: vertical;
+}
+
+.card {
+    background: $surface;
+    border: round $border;
+    padding: 0 1;
+    margin-bottom: 1;
+    height: auto;
+}
+
+.card:focus,
+.card:focus-within {
+    border: round $accent;
+}
+
+.card.is-baton {
+    border: round $primary;
+}
+
+#card-reviewer.is-baton {
+    border: round $secondary;
+}
+
+.card-title {
+    text-style: bold;
+    color: $foreground;
+    margin-bottom: 0;
+}
+
+#card-reviewer .card-title {
+    color: $foreground;
+}
+
+#card-integrity .card-title {
+    color: $foreground;
+}
+
+#card-integrity.verdict-approved {
+    border: round $border;
+}
+
+#card-integrity.verdict-warn {
+    border: round $warning;
+}
+
+#card-integrity.verdict-err {
+    border: round $error;
+}
+
+.card-actions {
+    height: auto;
+    margin-top: 0;
+}
+
+.card-actions Button {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    margin-right: 1;
+    background: $panel;
+    color: $foreground;
+}
+
+.card-actions Button.-primary {
+    background: $primary;
+    color: $background;
+    text-style: bold;
+}
+
+.card-actions Button:hover,
+.card-actions Button:focus {
+    background: $accent;
+    color: $background;
+    text-style: bold;
+}
+
+#main-tabs {
+    height: 1fr;
+    background: $background;
+    border: none;
+}
+
+Tabs {
+    background: $surface;
+    border: none;
+    height: 2;
+    margin-bottom: 1;
+}
+
+Tab {
+    padding: 0 2;
+    color: $text-muted;
+}
+
+Tab:hover {
+    color: $foreground;
+}
+
+Tab.-active {
+    background: $panel;
+    color: $primary;
+    text-style: bold;
+}
+
+Underline > .underline--bar {
+    color: $primary;
+}
+
+TabPane {
+    padding: 0;
+    height: 1fr;
+}
+
+#pipeline-bar {
+    height: auto;
+    background: $surface;
+    border: round $border;
+    padding: 0 2;
+    margin-bottom: 1;
+}
+
+#monitor-actions {
+    height: auto;
+    grid-gutter: 0 1;
+    margin-bottom: 1;
+}
+
+#monitor-actions Button {
+    width: 1fr;
+    min-width: 0;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: $panel;
+    color: $foreground;
+}
+
+#monitor-actions Button.-primary {
+    background: $primary;
+    color: $background;
+    text-style: bold;
+}
+
+#monitor-actions Button.-error {
+    background: $panel;
+    color: $error;
+    text-style: bold;
+}
+
+#monitor-actions Button.-accent {
+    background: $panel;
+    color: $accent;
+    text-style: bold;
+}
+
+#btn-reset-config,
+#btn-clean-signals,
+#act-clear {
+    color: $text-muted;
+}
+
+#monitor-actions Button:hover,
+#monitor-actions Button:focus {
+    background: $secondary;
+    color: $background;
+    text-style: bold;
+}
+
+#monitor-split {
+    height: 1fr;
+    layout: horizontal;
+}
+
+Screen.is-narrow #monitor-split,
+Screen.is-standard #monitor-split {
+    layout: vertical;
+}
+
+#req-panel {
+    width: 3fr;
+    height: 1fr;
+    border: round $border;
+    background: $surface;
+    padding: 1 2;
+    margin-right: 2;
+}
+
+Screen.is-narrow #req-panel,
+Screen.is-standard #req-panel {
+    margin-right: 0;
+    margin-bottom: 1;
+}
+
+#activity-tail-panel {
+    width: 2fr;
+    height: 1fr;
+    border: round $border;
+    background: $surface;
+    padding: 1 2;
+}
+
+#activity-tail {
+    height: 1fr;
+    overflow-x: hidden;
+}
+
+#req-panel:focus-within,
+#activity-tail-panel:focus-within {
+    border: round $primary;
+}
+
+.panel-heading {
+    text-style: bold;
+    color: $secondary;
+    border-bottom: solid $border;
+    margin-bottom: 1;
+}
+
+#logs-toolbar {
+    height: auto;
+    margin-bottom: 1;
+    align: left middle;
+}
+
+#logs-toolbar Button {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    margin-left: 1;
+    background: $panel;
+}
+
+#logs-toolbar Button.-primary {
+    background: $primary;
+    color: $background;
+    text-style: bold;
+}
+
+#log-filter-input {
+    width: 1fr;
+    margin-right: 1;
+}
+
+#log-severity-select {
+    width: 14;
+}
+
+#logs-stream {
+    height: 1fr;
+    border: round $border;
+    background: $surface;
+    padding: 1 2;
+}
+
+#logs-stream:focus {
+    border: round $primary;
+}
+
+#audit-summary-box {
+    height: auto;
+    background: $surface;
+    border: round $border;
+    padding: 1 2;
+    margin-bottom: 1;
+}
+
+#audit-issues-table {
+    height: 10;
+    min-height: 6;
+    border: round $border;
+    background: $surface;
+    margin-bottom: 1;
+}
+
+#audit-issues-table:focus {
+    border: round $primary;
+}
+
+#audit-md-scroll {
+    height: 1fr;
+    border: round $border;
+    background: $surface;
+    padding: 1 2;
+}
+
+#providers-toolbar {
+    height: auto;
+    grid-gutter: 1 1;
+    margin-bottom: 1;
+}
+
+#providers-toolbar Button {
+    width: 1fr;
+    min-width: 0;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    background: $panel;
+    color: $foreground;
+}
+
+#providers-toolbar Button.-primary {
+    background: $primary;
+    color: $background;
+    text-style: bold;
+}
+
+#providers-toolbar Button:hover,
+#providers-toolbar Button:focus {
+    background: $secondary;
+    color: $background;
+    text-style: bold;
+}
+
+#providers-table {
+    height: auto;
+    max-height: 12;
+    min-height: 6;
+    border: round $border;
+    background: $surface;
+    margin-bottom: 1;
+}
+
+#providers-table:focus,
+#project-config-table:focus {
+    border: round $primary;
+}
+
+#project-config-table {
+    height: 1fr;
+    min-height: 6;
+    border: round $border;
+    background: $surface;
+}
+
+DataTable > .datatable--header {
+    background: $panel;
+    color: $primary;
+    text-style: bold;
+}
+
+DataTable > .datatable--cursor {
+    background: $panel;
+    color: $primary;
+    text-style: bold;
+}
+
+#status-line {
+    dock: bottom;
+    height: 1;
+    background: $panel;
+    color: $text-muted;
+    padding: 0 2;
+}
+
+Footer {
+    dock: bottom;
+}
+
+/* Rounded modal dialogs */
+ModalScreen {
+    align: center middle;
+    background: rgba(10, 10, 18, 0.78);
+}
+
+.modal-dialog {
+    width: 74%;
+    max-width: 92;
+    min-width: 50;
+    max-height: 88%;
+    background: $surface;
+    border: round $primary;
+    padding: 1 2;
+    height: auto;
+    overflow-y: auto;
+}
+
+.modal-title {
+    text-style: bold;
+    color: $primary;
+    margin-bottom: 0;
+}
+
+.modal-subtitle {
+    color: $text-muted;
+    margin-bottom: 1;
+}
+
+.modal-row {
+    height: auto;
+    margin-bottom: 0;
+}
+
+.modal-field-label {
+    color: $secondary;
+    text-style: bold;
+    margin-top: 1;
+}
+
+.modal-buttons {
+    height: auto;
+    margin-top: 1;
+    align: right middle;
+}
+
+.modal-buttons Button {
+    width: auto;
+    min-width: 0;
+    padding: 0 2;
+    margin-left: 1;
+}
+
+.error-text {
+    color: $error;
+    text-style: bold;
+    height: auto;
+}
+
+.sev-chip-bar {
+    height: auto;
+    margin: 1 0;
+}
+
+.sev-chip-btn {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    padding: 0 1;
+    border: none;
+    margin-right: 1;
+    background: $panel;
+    color: $text-muted;
+}
+
+.sev-chip-btn.-primary {
+    background: $primary;
+    color: $background;
+    text-style: bold;
+}
+
+OptionList {
+    height: 7;
+    border: round $border;
+    background: $background;
+}
+
+#theme-option-list {
+    height: 10;
+}
+
+OptionList:focus {
+    border: round $primary;
+}

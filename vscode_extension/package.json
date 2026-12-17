@@ -1,0 +1,148 @@
+{
+  "name": "a2a-orchestrator",
+  "displayName": "A2A Multi-CLI Orchestrator",
+  "description": "Multi-CLI Developer + Reviewer split-terminal workflow, Webview dashboard, and live model/auth bridge for VS Code.",
+  "version": "0.2.0",
+  "publisher": "yash",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#090c12",
+    "theme": "dark"
+  },
+  "categories": [
+    "AI",
+    "Testing",
+    "Other"
+  ],
+  "keywords": [
+    "a2a",
+    "multi-cli",
+    "code-review",
+    "codex",
+    "copilot",
+    "minimax",
+    "gemini",
+    "kilocode",
+    "claude"
+  ],
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "bundle:cli": "node scripts/bundle_cli.js",
+    "build:dashboard": "npm --prefix dashboard run build",
+    "package:vsix": "npm run bundle:cli && npm run build:dashboard && npx @vscode/vsce package"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "A2A Multi-CLI Orchestrator",
+      "properties": {
+        "a2a.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to Python 3.11+ executable. Leave empty for automatic detection (A2A_PYTHON, python3, python)."
+        }
+      }
+    },
+    "icons": {
+      "eclipse-reactor": {
+        "description": "A2A Eclipse Reactor orbital planet icon",
+        "default": {
+          "fontPath": "./assets/eclipse-reactor.woff",
+          "fontCharacter": "\\e001"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "a2aBridge.dashboard",
+        "title": "A2A: Open Control Dashboard",
+        "icon": "$(dashboard)"
+      },
+      {
+        "command": "a2aBridge.menu",
+        "title": "A2A: Quick Control Menu",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "a2aBridge.toggleMode",
+        "title": "A2A: Toggle Global Mode (ON/OFF)",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "a2aBridge.refreshModels",
+        "title": "A2A: Refresh CLI & Model Catalog",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "a2aBridge.openAudit",
+        "title": "A2A: Open Latest Audit Report",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "a2aBridge.startSession",
+        "title": "A2A: Start Multi-CLI Dev Session",
+        "icon": "$(play)"
+      },
+      {
+        "command": "a2aBridge.resumeWorkflow",
+        "title": "A2A: Resume Workflow from Checkpoint",
+        "icon": "$(debug-continue)"
+      },
+      {
+        "command": "a2aBridge.stopWorkflow",
+        "title": "A2A: Stop Active Workflow",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "a2aBridge.cancelReview",
+        "title": "A2A: Stop Active Workflow (Legacy Alias)",
+        "icon": "$(debug-stop)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "a2aBridge.dashboard",
+        "key": "ctrl+alt+a d",
+        "mac": "cmd+alt+a d"
+      },
+      {
+        "command": "a2aBridge.menu",
+        "key": "ctrl+alt+a m",
+        "mac": "cmd+alt+a m"
+      },
+      {
+        "command": "a2aBridge.toggleMode",
+        "key": "ctrl+alt+a t",
+        "mac": "cmd+alt+a t"
+      },
+      {
+        "command": "a2aBridge.resumeWorkflow",
+        "key": "ctrl+alt+a r",
+        "mac": "cmd+alt+a r"
+      },
+      {
+        "command": "a2aBridge.stopWorkflow",
+        "key": "ctrl+alt+a x",
+        "mac": "cmd+alt+a x"
+      }
+    ],
+    "menus": {
+      "terminal/title/context": [
+        {
+          "command": "a2aBridge.dashboard",
+          "group": "navigation"
+        },
+        {
+          "command": "a2aBridge.stopWorkflow",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}

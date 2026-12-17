@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+dist/
+build/
+.venv/
+venv/
+
+# A2A runtime workspace files
+.workflow/
+
+# Frontend dependencies & extension packages
+node_modules/
+vscode_extension/dashboard/node_modules/
+vscode_extension/bundled_cli/
+*.vsix

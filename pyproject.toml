@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "a2a-cli"
+version = "0.2.0"
+description = "Multi-CLI Developer + Reviewer & Tester split-terminal orchestration CLI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+tui = ["textual>=4.0", "rich>=13.0"]
+
+[project.scripts]
+a2a = "a2a_toggle:main"
+codex-watch = "codex_watcher:main"
+a2a-coordinator = "coordinator:main"
+
+[tool.setuptools]
+package-dir = {"" = "cli"}
+packages = ["a2a_tui"]
+py-modules = [
+  "a2a_toggle",
+  "codex_stop_review",
+  "codex_turn_done",
+  "codex_watcher",
+  "coordinator",
+  "providers",
+]

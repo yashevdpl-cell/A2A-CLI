@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "A2A: Developer (a2a dev)",
+      "type": "shell",
+      "command": "a2a dev",
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "a2a-split"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "A2A: Reviewer & Tester (codex-watch)",
+      "type": "shell",
+      "command": "codex-watch",
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "a2a-split"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Start A2A Split Terminals",
+      "dependsOn": [
+        "A2A: Developer (a2a dev)",
+        "A2A: Reviewer & Tester (codex-watch)"
+      ],
+      "dependsOrder": "parallel",
+      "problemMatcher": []
+    }
+  ]
+}
