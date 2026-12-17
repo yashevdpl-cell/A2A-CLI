@@ -2338,7 +2338,7 @@ async function showControlMenu() {
 }
 
 function activate(context) {
-  outputChannel = vscode.window.createOutputChannel('A2A Multi-CLI Orchestrator');
+  outputChannel = vscode.window.createOutputChannel('A2A Multi-CLI Studio');
   statusBarItem = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Right,
     100

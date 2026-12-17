@@ -1,6 +1,6 @@
 {
   "name": "a2a-multi-cli",
-  "displayName": "A2A Multi-CLI Orchestrator",
+  "displayName": "A2A Multi-CLI Studio",
   "description": "Multi-CLI Developer + Reviewer split-terminal workflow, Webview dashboard, and live model/auth bridge for VS Code.",
   "version": "0.2.0",
   "publisher": "a2a-orchestrator",
@@ -44,7 +44,7 @@
   },
   "contributes": {
     "configuration": {
-      "title": "A2A Multi-CLI Orchestrator",
+      "title": "A2A Multi-CLI Studio",
       "properties": {
         "a2a.pythonPath": {
           "type": "string",
