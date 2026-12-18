@@ -1015,10 +1015,11 @@ function getAuditMtime(cwd) {
   }
 }
 
-function sendPromptToTerminal(terminal, text) {
+function sendPromptToTerminal(terminal, text, onComplete = null) {
   if (!terminal || terminal.exitStatus !== undefined || !vscode.window.terminals.includes(terminal)) {
     logLine('Failed to deliver prompt: target terminal is closed or missing.');
     vscode.window.showWarningMessage('A2A: Could not deliver prompt — target terminal is closed.');
+    if (typeof onComplete === 'function') onComplete(false);
     return false;
   }
   const payload = String(text || '').replace(/[\r\n]+/g, ' ').trim();
@@ -1029,11 +1030,21 @@ function sendPromptToTerminal(terminal, text) {
     .then(
       () =>
         new Promise((resolve) => {
+          const finish = (ok) => {
+            if (typeof onComplete === 'function') {
+              try {
+                onComplete(ok);
+              } catch {
+                // Ignore completion callback error.
+              }
+            }
+            resolve(ok);
+          };
           try {
             if (terminal.exitStatus !== undefined || !vscode.window.terminals.includes(terminal)) {
               logLine('Aborted queued prompt delivery: target terminal closed.');
               vscode.window.showWarningMessage('A2A: Failed to deliver prompt — terminal closed before send.');
-              resolve(false);
+              finish(false);
               return;
             }
             terminal.show(true);
@@ -1041,7 +1052,7 @@ function sendPromptToTerminal(terminal, text) {
               try {
                 if (terminal.exitStatus !== undefined || !vscode.window.terminals.includes(terminal)) {
                   logLine('Aborted queued prompt delivery: target terminal closed before text write.');
-                  resolve(false);
+                  finish(false);
                   return;
                 }
                 terminal.sendText(payload, false);
@@ -1057,31 +1068,73 @@ function sendPromptToTerminal(terminal, text) {
                         } catch {
                           // Ignore secondary Enter failure.
                         }
-                        resolve(true);
+                        finish(true);
                       }, 250);
                       return;
                     }
                     logLine('Aborted Enter keystroke: target terminal closed mid-send.');
-                    resolve(false);
+                    finish(false);
                   } catch (err) {
                     logLine(`Error completing terminal prompt send: ${err && err.message ? err.message : err}`);
-                    resolve(false);
+                    finish(false);
                   }
                 }, enterDelayMs);
               } catch (err) {
                 logLine(`Error writing prompt to terminal: ${err && err.message ? err.message : err}`);
-                resolve(false);
+                finish(false);
               }
             }, 150);
           } catch (err) {
             logLine(`Error sending prompt to terminal: ${err && err.message ? err.message : err}`);
             vscode.window.showWarningMessage('A2A: Failed to deliver prompt to active terminal.');
-            resolve(false);
+            finish(false);
           }
         })
     );
   terminalSendQueues.set(terminal, next);
   return true;
+}
+
+function injectPromptIntoOpenReviewer(req) {
+  const cwd = req && req.cwd ? String(req.cwd) : getPrimaryWorkspacePath();
+  if (!cwd) return;
+  const key = normPath(cwd);
+  const entry = terminalsByCwd.get(key);
+  const hasLiveTab = Boolean(
+    entry &&
+    entry.terminal &&
+    entry.terminal.exitStatus === undefined &&
+    vscode.window.terminals.includes(entry.terminal)
+  );
+  if (!hasLiveTab) {
+    logLine(`Cannot inject prompt in ${cwd}: Reviewer terminal is not open.`);
+    return;
+  }
+  const reqId = String(req.request_id || '');
+  const wfDir = path.join(cwd, '.workflow');
+  const writeAck = (ok) => {
+    if (!ok || !reqId) return;
+    try {
+      atomicWriteFileSync(
+        path.join(wfDir, `.watcher_inject_ack_${reqId}.json`),
+        JSON.stringify({ request_id: reqId, timestamp: Date.now() / 1000 })
+      );
+    } catch {
+      // Ignore ack write error.
+    }
+  };
+  if (req.enter_only) {
+    try {
+      entry.terminal.show(true);
+      entry.terminal.sendText('\r', false);
+      writeAck(true);
+    } catch {
+      // Ignore enter nudge error.
+    }
+    return;
+  }
+  logLine(`Injecting Iteration ${req.iteration || '?'} prompt into open ${entry.reviewerCli || 'Reviewer'} pane (${cwd}).`);
+  sendPromptToTerminal(entry.terminal, String(req.prompt || ''), writeAck);
 }
 
 function resolveDevTerminal(cwd, knownRevTerminals) {
@@ -1697,6 +1750,8 @@ function pollRequestFile(reqPath) {
   }
   if (req.action === 'start_dev' || req.action === 'resume_dev') {
     launchDevFromBridge(req);
+  } else if (req.action === 'inject_reviewer_prompt') {
+    injectPromptIntoOpenReviewer(req);
   } else {
     runCodexInTab(req);
   }

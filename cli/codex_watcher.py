@@ -759,6 +759,7 @@ def _run_single_interactive_pane_iteration(
     last_disk_stamp = _workflow_activity_stamp(workflow_dir)
     last_activity_at = started
     retried_fresh = False
+    enter_nudged = False
 
     try:
         while True:
@@ -943,6 +944,32 @@ def _run_single_interactive_pane_iteration(
                             return 0, verdict, rev_cfg["cli"]
                         except (OSError, RuntimeError):
                             captured = False
+                    if (
+                        reused_live
+                        and not enter_nudged
+                        and rev_cfg["cli"] != "kilocode"
+                        and not disk_fresh
+                        and last_activity_at == started
+                        and (now_t - started) >= 10.0
+                    ):
+                        enter_nudged = True
+                        try:
+                            bridge_req_dir = Path.home() / ".gemini" / "config" / "bridge_requests"
+                            bridge_req_dir.mkdir(parents=True, exist_ok=True)
+                            coordinator.atomic_write_json(
+                                bridge_req_dir / f"inject-enter-{req_id}.json",
+                                {
+                                    "id": f"inject-enter-{req_id}",
+                                    "action": "inject_reviewer_prompt",
+                                    "cwd": str(project_root),
+                                    "request_id": req_id,
+                                    "iteration": iteration,
+                                    "enter_only": True,
+                                    "timestamp": now_t,
+                                },
+                            )
+                        except OSError:
+                            pass
                     if not captured and stripped_screen and (now_t - started) >= 30.0:
                         low_screen = stripped_screen.lower()
                         shows_busy = any(tok in low_screen for tok in _BUSY_CONSOLE_TOKENS)
@@ -1160,6 +1187,76 @@ def _trigger_open_kilo_iteration(
     return False
 
 
+def _trigger_open_bridge_reviewer_iteration(
+    project_root: Path,
+    workflow_dir: Path,
+    req_id: str | None,
+    iteration: int,
+    reviewer_cli: str,
+    timeout_wait: float | None = None,
+) -> bool:
+    """Inject Iteration 2+ prompt into an already-open VS Code Reviewer terminal without closing it."""
+    bridge_alive_path = Path.home() / ".gemini" / "config" / "vscode_bridge_alive.json"
+    if not coordinator.is_bridge_alive_for_cwd(
+        project_root, max_age_sec=15.0, legacy_alive_path=bridge_alive_path
+    ):
+        return False
+    effective_req_id = req_id or f"rev-{iteration}-{int(time.time())}"
+    config = coordinator.load_project_config(workflow_dir)
+    coordinator.write_review_task_prompt(
+        project_root, workflow_dir, iteration, config, interactive=True
+    )
+    pending_file = workflow_dir / ".review_pending"
+    if not pending_file.exists():
+        coordinator.atomic_write_json(
+            pending_file,
+            {
+                "request_id": effective_req_id,
+                "iteration": iteration,
+                "reviewer_cli": reviewer_cli,
+                "handoff_mode": "sync_hook",
+                "timestamp": time.time(),
+            },
+        )
+    short_prompt = (
+        f"Read .workflow/.review_task_prompt.md for Iteration {iteration} — "
+        "audit code against .workflow/requirement.md, generate and run tests ONLY in .workflow/generated_tests/, "
+        "write the validated JSON report to .workflow/audit_report.json, and end with the JSON summary block."
+    )
+    bridge_req_dir = Path.home() / ".gemini" / "config" / "bridge_requests"
+    bridge_req_dir.mkdir(parents=True, exist_ok=True)
+    req_file = bridge_req_dir / f"inject-{effective_req_id}.json"
+    ack_file = workflow_dir / f".watcher_inject_ack_{effective_req_id}.json"
+    ack_file.unlink(missing_ok=True)
+    coordinator.atomic_write_json(
+        req_file,
+        {
+            "id": f"inject-{effective_req_id}",
+            "action": "inject_reviewer_prompt",
+            "cwd": str(project_root),
+            "request_id": effective_req_id,
+            "iteration": iteration,
+            "prompt": short_prompt,
+            "timestamp": time.time(),
+        },
+    )
+    wait_sec = (
+        timeout_wait
+        if timeout_wait is not None
+        else float(os.environ.get("A2A_BRIDGE_INJECT_TIMEOUT", "6.0") or "6.0")
+    )
+    deadline = time.time() + max(0.05, wait_sec)
+    while time.time() < deadline:
+        if ack_file.exists():
+            ack_file.unlink(missing_ok=True)
+            return True
+        if (workflow_dir / ".stop_requested").exists():
+            break
+        time.sleep(0.1)
+    req_file.unlink(missing_ok=True)
+    return False
+
+
 def run_interactive_pane(
     project_root: Path,
     iteration: int,
@@ -1252,6 +1349,19 @@ def run_interactive_pane(
                         and live_proc is not None
                         and live_proc.poll() is None
                         and _trigger_open_kilo_iteration(project_root, workflow_dir, curr_req_id, curr_iter)
+                    ):
+                        next_existing_proc = live_proc
+                        curr_resume = False
+                        break
+
+                    if (
+                        next_cli
+                        and next_cli == prev_rev_cli
+                        and live_proc is not None
+                        and live_proc.poll() is None
+                        and _trigger_open_bridge_reviewer_iteration(
+                            project_root, workflow_dir, curr_req_id, curr_iter, next_cli
+                        )
                     ):
                         next_existing_proc = live_proc
                         curr_resume = False

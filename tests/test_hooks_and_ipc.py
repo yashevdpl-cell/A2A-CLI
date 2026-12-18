@@ -1753,6 +1753,64 @@ class HooksAndIpcTests(unittest.TestCase):
         self.assertEqual(sess["state"], coordinator.STATE_CHANGES_REQUESTED)
         self.assertEqual(sess["request_id"], "req-exit-1")
 
+    def test_watcher_reuses_open_bridge_reviewer_without_relaunch(self) -> None:
+        import codex_watcher
+
+        seen_resume: list[bool] = []
+        fake_adapter = mock.MagicMock()
+        fake_adapter.display_name = "Agy"
+        fake_adapter.supports_session_resume = True
+        fake_adapter.build_interactive_cmd.side_effect = lambda *a, **kw: (
+            seen_resume.append(bool(kw.get("resume_last", False))) or ["agy"]
+        )
+        fake_proc = mock.MagicMock(pid=77112)
+        fake_proc.poll.return_value = None
+
+        def _fake_popen(cmd, **kwargs):
+            req_id = kwargs.get("env", {}).get("A2A_REQUEST_ID", "")
+            coordinator.write_done_signal(
+                self.wf,
+                {"status": "ok", "verdict": "changes_requested", "issue_count": 1, "request_id": req_id},
+                request_id=req_id,
+            )
+            coordinator.atomic_write_json(
+                self.wf / ".review_request.json",
+                {"request_id": "agy-iter-2", "iteration": 2, "handoff_mode": "sync_hook", "timestamp": time.time()},
+            )
+            return fake_proc
+
+        def _fake_bridge_inject(project_root, wf_dir, req_id, iteration, reviewer_cli, timeout_wait=None):
+            coordinator.write_done_signal(
+                wf_dir,
+                {"status": "ok", "verdict": "approved", "issue_count": 0, "request_id": req_id},
+                request_id=req_id,
+            )
+            return True
+
+        with (
+            mock.patch.object(
+                coordinator,
+                "resolve_role_runtime",
+                return_value=(fake_adapter, "agy.exe", {"cli": "agy", "model": "", "reasoning_effort": ""}),
+            ),
+            mock.patch.object(
+                coordinator,
+                "load_a2a_settings",
+                return_value={"reviewer": {"cli": "agy"}, "developer": {"cli": "codex"}},
+            ),
+            mock.patch.object(codex_watcher.subprocess, "Popen", side_effect=_fake_popen),
+            mock.patch.object(
+                codex_watcher, "_trigger_open_bridge_reviewer_iteration", side_effect=_fake_bridge_inject
+            ) as inj_mock,
+            mock.patch.object(coordinator, "kill_process_tree"),
+        ):
+            rc = codex_watcher.run_interactive_pane(
+                self.root, iteration=1, timeout=30, request_id="agy-iter-1", persistent=True
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen_resume, [False])
+        inj_mock.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
