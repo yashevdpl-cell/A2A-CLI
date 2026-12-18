@@ -16,9 +16,62 @@ import subprocess
 import time
 from typing import Any
 
-DEFAULT_AGY_PATH = Path(r"C:\Users\Yash-Nanda\AppData\Local\agy\bin\agy.exe")
-DEFAULT_CODEX_PATH = Path(
-    r"C:\Users\Yash-Nanda\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe"
+def _common_cli_bin_dirs() -> list[Path]:
+    """Return common user/global CLI bin directories often missing from GUI IDE PATHs."""
+    home = Path.home()
+    dirs: list[Path] = []
+    if os.name == "nt":
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+        roaming_app = Path(os.environ.get("APPDATA") or (home / "AppData" / "Roaming"))
+        dirs.extend(
+            [
+                home / ".local" / "bin",
+                roaming_app / "npm",
+                local_app / "agy" / "bin",
+                local_app / "Programs" / "OpenAI" / "Codex" / "bin",
+                local_app / "Programs" / "Microsoft VS Code" / "bin" / "copilot-shim",
+                home / ".claude" / "local",
+                home / ".minimax-code",
+                home / ".bun" / "bin",
+            ]
+        )
+    else:
+        dirs.extend(
+            [
+                home / ".local" / "bin",
+                home / ".claude" / "local",
+                home / ".npm-global" / "bin",
+                home / ".bun" / "bin",
+                Path("/opt/homebrew/bin"),
+                Path("/usr/local/bin"),
+            ]
+        )
+    return [d for d in dirs if d.is_dir()]
+
+
+def _codex_extension_bins() -> tuple[Path, ...]:
+    """Return any Codex CLI binary bundled inside OpenAI's VS Code extension."""
+    ext_root = Path.home() / ".vscode" / "extensions"
+    if not ext_root.is_dir():
+        return ()
+    exe_name = "codex.exe" if os.name == "nt" else "codex"
+    found: list[Path] = []
+    try:
+        for ext_dir in sorted(ext_root.glob("openai.chatgpt-*"), reverse=True):
+            bin_dir = ext_dir / "bin"
+            if not bin_dir.is_dir():
+                continue
+            for match in bin_dir.rglob(exe_name):
+                if match.is_file():
+                    found.append(match)
+    except OSError:
+        pass
+    return tuple(found)
+
+
+DEFAULT_AGY_PATH = Path.home() / "AppData" / "Local" / "agy" / "bin" / "agy.exe"
+DEFAULT_CODEX_PATH = (
+    Path.home() / "AppData" / "Local" / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
 )
 
 STRICT_DEVELOPER_INSTRUCTIONS = (
@@ -102,6 +155,16 @@ class CLIAdapter(ABC):
             found = shutil.which(name)
             if found:
                 return found
+
+        extra_dirs = _common_cli_bin_dirs()
+        if extra_dirs:
+            aug_path = os.pathsep.join(
+                [*(str(d) for d in extra_dirs), os.environ.get("PATH", "")]
+            )
+            for name in self.binary_names:
+                found = shutil.which(name, path=aug_path)
+                if found:
+                    return found
 
         for fallback in self.fallback_paths:
             if fallback.exists() and fallback.is_file():
@@ -318,7 +381,11 @@ class CodexAdapter(CLIAdapter):
     id = "codex"
     display_name = "Codex"
     binary_names = ("codex",)
-    fallback_paths = (DEFAULT_CODEX_PATH,)
+    fallback_paths = (
+        DEFAULT_CODEX_PATH,
+        Path.home() / "AppData" / "Roaming" / "npm" / "codex.cmd",
+        *_codex_extension_bins(),
+    )
     discovery_supported = True
     supports_reasoning_effort = True
     default_efforts = ("low", "medium", "high", "xhigh", "max")
@@ -638,7 +705,12 @@ class ClaudeCodeAdapter(CLIAdapter):
     id = "claude"
     display_name = "Claude Code"
     binary_names = ("claude",)
-    fallback_paths = ()
+    fallback_paths = (
+        Path.home() / ".local" / "bin" / "claude.exe",
+        Path.home() / ".local" / "bin" / "claude",
+        Path.home() / ".claude" / "local" / "claude",
+        Path.home() / "AppData" / "Roaming" / "npm" / "claude.cmd",
+    )
     discovery_supported = False
     supports_reasoning_effort = True
     default_efforts = ("low", "medium", "high", "max")
@@ -744,9 +816,8 @@ class CopilotAdapter(CLIAdapter):
     display_name = "Copilot CLI"
     binary_names = ("copilot",)
     fallback_paths = (
-        Path(
-            r"C:\Users\Yash-Nanda\AppData\Local\Programs\Microsoft VS Code\bin\copilot-shim\copilot.exe"
-        ),
+        Path.home() / "AppData" / "Local" / "Programs" / "Microsoft VS Code" / "bin" / "copilot-shim" / "copilot.exe",
+        Path.home() / "AppData" / "Roaming" / "npm" / "copilot.cmd",
     )
     discovery_supported = False
     supports_reasoning_effort = True

@@ -38,6 +38,7 @@ let dashboardPanel = null;
 let cachedProviders = null;
 let providersInFlight = null;
 let cachedPythonExe = null;
+let extensionRootPath = __dirname;
 
 function readJsonSafe(filePath) {
   try {
@@ -305,11 +306,49 @@ function resolvePythonExecutable() {
       // Try next candidate.
     }
   }
+  if (os.platform() === 'win32') {
+    try {
+      const resolvedPy = execFileSync(
+        'py',
+        ['-3', '-c', 'import sys; print(sys.executable)'],
+        { timeout: 3000, windowsHide: true, encoding: 'utf8' }
+      ).trim();
+      if (resolvedPy && fs.existsSync(resolvedPy)) {
+        cachedPythonExe = resolvedPy;
+        return cachedPythonExe;
+      }
+    } catch {
+      // Try common Windows Python install directories next.
+    }
+    try {
+      const localPyRoot = path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Python');
+      if (fs.existsSync(localPyRoot)) {
+        const dirs = fs.readdirSync(localPyRoot).filter((d) => /^Python3\d+$/i.test(d)).sort().reverse();
+        for (const d of dirs) {
+          const exe = path.join(localPyRoot, d, 'python.exe');
+          if (fs.existsSync(exe)) {
+            cachedPythonExe = exe;
+            return cachedPythonExe;
+          }
+        }
+      }
+    } catch {
+      // Fallback to default command name.
+    }
+  }
   return os.platform() === 'win32' ? 'python' : 'python3';
 }
 
+function resolveToggleScriptPath() {
+  if (fs.existsSync(TOGGLE_SCRIPT)) {
+    return TOGGLE_SCRIPT;
+  }
+  const bundled = path.join(extensionRootPath || __dirname, 'bundled_cli', 'a2a_toggle.py');
+  return fs.existsSync(bundled) ? bundled : TOGGLE_SCRIPT;
+}
+
 function ensureBundledCliSynced(context) {
-  if (!context || !context.extensionPath) return;
+  if (!context || !context.extensionPath) return false;
   try {
     atomicWriteFileSync(EXT_INSTALL_STAMP, `${context.extensionPath}\n`);
   } catch {
@@ -317,7 +356,7 @@ function ensureBundledCliSynced(context) {
   }
   const bundledDir = path.join(context.extensionPath, 'bundled_cli');
   const bundledToggle = path.join(bundledDir, 'a2a_toggle.py');
-  if (!fs.existsSync(bundledToggle)) return;
+  if (!fs.existsSync(bundledToggle)) return false;
 
   const pkg = readJsonSafe(path.join(context.extensionPath, 'package.json')) || {};
   const extVersion = String(pkg.version || '0.2.0');
@@ -334,7 +373,7 @@ function ensureBundledCliSynced(context) {
     !fs.existsSync(TOGGLE_SCRIPT) ||
     !fs.existsSync(WATCHER_SCRIPT) ||
     stampedVersion !== extVersion;
-  if (!needsSync) return;
+  if (!needsSync) return false;
 
   const pyBin = resolvePythonExecutable();
   logLine(`Auto-syncing bundled A2A CLI (${extVersion}) to ${CONFIG_DIR}...`);
@@ -365,14 +404,16 @@ function ensureBundledCliSynced(context) {
       }
     }
   );
+  return true;
 }
 
 function runA2ACli(args, timeoutMs = 20000) {
   return new Promise((resolve) => {
     const pyBin = resolvePythonExecutable();
+    const toggleScript = resolveToggleScriptPath();
     execFile(
       pyBin,
-      ['-B', TOGGLE_SCRIPT, ...args],
+      ['-B', toggleScript, ...args],
       { timeout: timeoutMs, windowsHide: true },
       (err, stdout, stderr) => {
         const outStr = (stdout || '').trim();
@@ -2015,16 +2056,16 @@ function fetchStatusPayload() {
 }
 
 async function fetchProvidersPayload(force = false) {
-  if (!force && cachedProviders) {
+  if (!force && Array.isArray(cachedProviders) && cachedProviders.length > 0) {
     return cachedProviders;
   }
   if (!force && providersInFlight) {
     return providersInFlight;
   }
   const cliArgs = force ? ['models', '--refresh', '--json'] : ['models', '--json'];
-  providersInFlight = runA2ACli(cliArgs, 25000)
+  providersInFlight = runA2ACli(cliArgs, 45000)
     .then((res) => {
-      if (res.ok && res.data && Array.isArray(res.data.providers)) {
+      if (res.ok && res.data && Array.isArray(res.data.providers) && res.data.providers.length > 0) {
         cachedProviders = res.data.providers;
       }
       return cachedProviders || [];
@@ -2054,13 +2095,14 @@ async function pushDashboardState(forceProviders = false) {
   const status = fetchStatusPayload();
   const dashboardTheme = loadDashboardTheme();
   updateStatusBar();
+  const hasProviders = Array.isArray(cachedProviders) && cachedProviders.length > 0;
   dashboardPanel.webview.postMessage({
     type: 'state',
     status,
-    providers: cachedProviders || [],
+    providers: hasProviders ? cachedProviders : [],
     dashboardTheme,
   });
-  if (forceProviders || !cachedProviders) {
+  if (forceProviders || !hasProviders) {
     const providersList = await fetchProvidersPayload(forceProviders);
     if (dashboardPanel) {
       dashboardPanel.webview.postMessage({
@@ -2361,6 +2403,7 @@ async function showControlMenu() {
 }
 
 function activate(context) {
+  extensionRootPath = (context && context.extensionPath) || __dirname;
   outputChannel = vscode.window.createOutputChannel('A2A Multi-CLI Studio');
   statusBarItem = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Right,
@@ -2376,10 +2419,12 @@ function activate(context) {
 
   writeHeartbeat();
   updateStatusBar();
-  ensureBundledCliSynced(context);
-  setTimeout(() => {
-    fetchProvidersPayload(true).catch(() => {});
-  }, 1500);
+  const syncTriggered = ensureBundledCliSynced(context);
+  if (!syncTriggered) {
+    setTimeout(() => {
+      fetchProvidersPayload(true).catch(() => {});
+    }, 1500);
+  }
 
   const hbTimer = setInterval(() => {
     writeHeartbeat();

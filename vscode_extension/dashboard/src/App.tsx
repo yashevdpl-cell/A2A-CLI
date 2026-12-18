@@ -24,12 +24,21 @@ import type {
 } from './types';
 import { getWebviewState, postToExtension, setWebviewState } from './vscode';
 
+function resolveEffectiveCli(rawCli: string, providers: ProviderCatalog[], fallbackCli: string): string {
+  const installed = providers.filter((p) => p.installed);
+  if (installed.length > 0 && !installed.some((p) => p.id === rawCli)) {
+    return installed[0].id;
+  }
+  return rawCli || fallbackCli;
+}
+
 function buildRoleDraft(roleCfg: RoleConfig | undefined, providers: ProviderCatalog[], fallbackCli: string): RoleDraft {
-  const cli = roleCfg?.cli || fallbackCli;
+  const rawCli = roleCfg?.cli || fallbackCli;
+  const cli = resolveEffectiveCli(rawCli, providers, fallbackCli);
   const prov = providers.find((p) => p.id === cli);
   const models = prov?.models || [];
-  const rawModel = roleCfg?.model || '';
-  const effort = roleCfg?.reasoning_effort || '';
+  const rawModel = cli === rawCli ? (roleCfg?.model || '') : '';
+  const effort = cli === rawCli ? (roleCfg?.reasoning_effort || '') : '';
 
   if (models.length > 0) {
     return {
@@ -244,7 +253,8 @@ export const App: React.FC = () => {
 
   const handleSaveRole = (role: 'developer' | 'reviewer') => {
     const draft = role === 'developer' ? devDraft : revDraft;
-    const prov = providers.find((p) => p.id === draft.cli);
+    const effectiveCli = resolveEffectiveCli(draft.cli, providers, role === 'developer' ? 'agy' : 'codex');
+    const prov = providers.find((p) => p.id === effectiveCli);
     const hasCatalog = Boolean(prov?.models && prov.models.length > 0);
     const model = draft.model === '__manual__' ? draft.manualModel.trim() : draft.model;
 
@@ -253,7 +263,7 @@ export const App: React.FC = () => {
     postToExtension({
       type: 'saveRole',
       role,
-      cli: draft.cli,
+      cli: effectiveCli,
       model,
       effort: draft.effort || '',
       manual: !hasCatalog,

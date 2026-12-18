@@ -491,6 +491,24 @@ provider:
             self.assertEqual(resolved, "gpt-5.6-luna")
             self.assertIsNone(err)
 
+    def test_no_hardcoded_username_paths_and_common_bin_dirs_resolved(self) -> None:
+        src = (Path(__file__).resolve().parent.parent / "cli" / "providers.py").read_text(encoding="utf-8")
+        self.assertNotIn("Yash-Nanda", src)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp)
+            local_bin = fake_home / ".local" / "bin"
+            local_bin.mkdir(parents=True, exist_ok=True)
+            fake_claude = local_bin / ("claude.exe" if os.name == "nt" else "claude")
+            fake_claude.write_text("stub", encoding="utf-8")
+            with (
+                mock.patch("pathlib.Path.home", return_value=fake_home),
+                mock.patch.object(providers.shutil, "which", return_value=None),
+            ):
+                adapter = providers.ClaudeCodeAdapter()
+                adapter.fallback_paths = (fake_claude,)
+                self.assertEqual(adapter.resolve_executable(), str(fake_claude))
+
 
 if __name__ == "__main__":
     unittest.main()
