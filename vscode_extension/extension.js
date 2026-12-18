@@ -1147,9 +1147,8 @@ function runCodexInTab(req) {
     prevEntry.terminal.exitStatus === undefined &&
     vscode.window.terminals.includes(prevEntry.terminal)
   );
-  const hookBasedClis = new Set(['agy', 'codex', 'copilot', 'gemini', 'claude']);
-  const useDirectRepl = !req.mock && hookBasedClis.has(revCli);
-  const useWatcherPane = !req.mock && !useDirectRepl && fs.existsSync(WATCHER_SCRIPT);
+  const useWatcherPane = !req.mock && fs.existsSync(WATCHER_SCRIPT);
+  const useDirectRepl = !req.mock && !useWatcherPane;
   const resumeLast = Boolean(req.resume);
   const watcherAliveNow = useWatcherPane && isWatcherHeartbeatFresh(cwd);
 
