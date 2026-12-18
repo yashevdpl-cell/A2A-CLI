@@ -739,6 +739,75 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("Claude Code", out_txt)
         self.assertNotIn("Gemini CLI", out_txt)
 
+    def test_models_refresh_reconciles_uninstalled_default_clis(self) -> None:
+        coordinator.save_a2a_settings(
+            {
+                "version": 2,
+                "developer": {"cli": "agy", "executable": "", "model": "old-m", "reasoning_effort": "high"},
+                "reviewer": {"cli": "codex", "executable": "", "model": "old-r", "reasoning_effort": ""},
+            }
+        )
+        fake_results = [
+            {
+                "id": "agy",
+                "label": "Agy",
+                "installed": False,
+                "executable": None,
+                "authenticated": False,
+                "models": [],
+                "reasoning_efforts": [],
+            },
+            {
+                "id": "codex",
+                "label": "Codex",
+                "installed": False,
+                "executable": None,
+                "authenticated": False,
+                "models": [],
+                "reasoning_efforts": [],
+            },
+            {
+                "id": "claude",
+                "label": "Claude Code",
+                "installed": True,
+                "executable": "/usr/local/bin/claude",
+                "authenticated": True,
+                "models": [{"id": "claude-sonnet", "label": "claude-sonnet"}],
+                "reasoning_efforts": ["low", "medium", "high"],
+            },
+            {
+                "id": "gemini",
+                "label": "Gemini CLI",
+                "installed": True,
+                "executable": "/usr/local/bin/gemini",
+                "authenticated": True,
+                "models": [{"id": "gemini-2.5-pro", "label": "gemini-2.5-pro"}],
+                "reasoning_efforts": ["low", "medium", "high"],
+            },
+        ]
+        with mock.patch.object(providers, "discover_all_providers", return_value=fake_results):
+            rc, out, err = self._run_cli("models", "--refresh", "--json")
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(len(json.loads(out)["providers"]), len(fake_results))
+
+        saved = coordinator.load_a2a_settings()
+        self.assertEqual(saved["developer"]["cli"], "claude")
+        self.assertEqual(saved["developer"]["executable"], "/usr/local/bin/claude")
+        self.assertEqual(saved["developer"]["model"], "")
+        self.assertEqual(saved["reviewer"]["cli"], "gemini")
+        self.assertEqual(saved["reviewer"]["executable"], "/usr/local/bin/gemini")
+        self.assertTrue(a2a_toggle.CLAUDE_SETTINGS_JSON.exists())
+
+        # Preserves user model when roles are already installed
+        saved["developer"]["model"] = "claude-sonnet"
+        coordinator.save_a2a_settings(saved)
+        with mock.patch.object(providers, "discover_all_providers", return_value=fake_results):
+            rc2, _, err2 = self._run_cli("models", "--refresh", "--json")
+        self.assertEqual(rc2, 0, msg=err2)
+        preserved = coordinator.load_a2a_settings()
+        self.assertEqual(preserved["developer"]["cli"], "claude")
+        self.assertEqual(preserved["developer"]["model"], "claude-sonnet")
+
 
 if __name__ == "__main__":
     unittest.main()

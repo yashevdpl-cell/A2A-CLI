@@ -509,6 +509,106 @@ provider:
                 adapter.fallback_paths = (fake_claude,)
                 self.assertEqual(adapter.resolve_executable(), str(fake_claude))
 
+    def test_discover_all_providers_isolates_failing_adapter_and_probe_env_merges_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "providers_cache.json"
+            bin_dir = Path(tmp) / "custom-cli-bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            with mock.patch.object(providers, "PROVIDER_CACHE_PATH", cache_path):
+                codex = providers.ADAPTERS["codex"]
+                claude = providers.ADAPTERS["claude"]
+                healthy_claude = {
+                    "id": "claude",
+                    "label": "Claude Code",
+                    "installed": True,
+                    "executable": "/usr/bin/claude",
+                    "version": "1.0.0",
+                    "authenticated": True,
+                    "auth_detail": "OK",
+                    "models": [{"id": "claude-sonnet", "label": "claude-sonnet"}],
+                    "reasoning_efforts": ["low", "medium", "high"],
+                    "supports_reasoning_effort": True,
+                    "supports_model_selection": True,
+                }
+                with (
+                    mock.patch.object(codex, "probe", side_effect=RuntimeError("boom")),
+                    mock.patch.object(claude, "probe", return_value=healthy_claude),
+                ):
+                    results = providers.discover_all_providers(
+                        provider_ids={"codex", "claude"}, refresh=True
+                    )
+                by_id = {r["id"]: r for r in results}
+                self.assertFalse(by_id["codex"]["installed"])
+                self.assertIn("boom", by_id["codex"].get("discovery_error", ""))
+                self.assertTrue(by_id["claude"]["installed"])
+                self.assertEqual(by_id["claude"]["models"][0]["id"], "claude-sonnet")
+
+            with mock.patch.object(providers, "_common_cli_bin_dirs", return_value=[bin_dir]):
+                env = providers._probe_env()
+                path_val = env.get("PATH") or env.get("Path") or ""
+                self.assertTrue(path_val.startswith(str(bin_dir)))
+
+    def test_posix_login_shell_path_dirs_extracts_shell_path_markers(self) -> None:
+        fake_proc = mock.Mock(
+            returncode=0,
+            stdout="Welcome banner\n__A2A_PATH__/opt/homebrew/bin:/Users/dev/.local/bin__A2A_END__\n",
+            stderr="",
+        )
+        with (
+            mock.patch.object(providers.os, "name", "posix"),
+            mock.patch.object(providers, "_POSIX_SHELL_PATH_CACHE", None),
+            mock.patch.object(providers.Path, "exists", return_value=True),
+            mock.patch.object(providers.subprocess, "run", return_value=fake_proc) as mocked_run,
+        ):
+            dirs = providers._posix_login_shell_path_dirs()
+        posix_dirs = [d.as_posix() for d in dirs]
+        self.assertIn("/opt/homebrew/bin", posix_dirs)
+        self.assertIn("/Users/dev/.local/bin", posix_dirs)
+        self.assertGreaterEqual(mocked_run.call_count, 1)
+
+    def test_claude_and_copilot_discover_models_and_efforts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp)
+            (fake_home / ".claude").mkdir(parents=True, exist_ok=True)
+            (fake_home / ".claude" / "settings.json").write_text(
+                json.dumps({"model": "claude-opus-4-6"}), encoding="utf-8"
+            )
+            (fake_home / ".copilot").mkdir(parents=True, exist_ok=True)
+            (fake_home / ".copilot" / "config.json").write_text(
+                json.dumps({"model": "gpt-5.4"}), encoding="utf-8"
+            )
+            claude = providers.ClaudeCodeAdapter()
+            copilot = providers.CopilotAdapter()
+            with (
+                mock.patch("pathlib.Path.home", return_value=fake_home),
+                mock.patch.object(
+                    providers,
+                    "_run_probe",
+                    side_effect=[
+                        (0, json.dumps({"loggedIn": True, "subscriptionType": "max"}), "", None),
+                        (0, "1.0.128", "", None),
+                        (0, '--model <m>  Model (choices: "gpt-5.4", "claude-sonnet-4.6")', "", None),
+                    ],
+                ),
+            ):
+                authed_c, msg_c, models_c, err_c = claude.check_auth_and_models("claude")
+                authed_p, msg_p, models_p, err_p = copilot.check_auth_and_models("copilot")
+
+            self.assertTrue(authed_c)
+            self.assertIn("max", msg_c)
+            self.assertIsNone(err_c)
+            claude_ids = [m["id"] for m in models_c]
+            self.assertIn("claude-opus-4-6", claude_ids)
+            self.assertIn("opus", claude_ids)
+            self.assertIn("sonnet", claude_ids)
+            self.assertIn("high", models_c[0]["reasoning_efforts"])
+
+            self.assertTrue(authed_p)
+            self.assertIn("1.0.128", msg_p)
+            self.assertIsNone(err_p)
+            self.assertEqual([m["id"] for m in models_p], ["gpt-5.4", "claude-sonnet-4.6"])
+            self.assertIn("xhigh", models_p[0]["reasoning_efforts"])
+
 
 if __name__ == "__main__":
     unittest.main()

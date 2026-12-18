@@ -187,12 +187,12 @@ class ExtensionBridgeAndThemesTests(unittest.TestCase):
                 dirs = a2a_toggle._ide_extension_dirs(REPO_ROOT)
                 pairs = a2a_toggle.sync_pairs(REPO_ROOT)
             dir_strs = {str(d) for d in dirs}
-            self.assertIn(str(home / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.5"), dir_strs)
-            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.5"), dir_strs)
-            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.5"), dir_strs)
+            self.assertIn(str(home / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.8"), dir_strs)
+            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.8"), dir_strs)
+            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.8"), dir_strs)
             dst_strs = {str(dst) for _, dst in pairs}
-            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.5" / "extension.js"), dst_strs)
-            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.5" / "extension.js"), dst_strs)
+            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.8" / "extension.js"), dst_strs)
+            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.8" / "extension.js"), dst_strs)
 
     def test_extension_exposes_unified_stop_workflow(self) -> None:
         ext_js = (REPO_ROOT / "vscode_extension" / "extension.js").read_text(encoding="utf-8")
@@ -207,6 +207,73 @@ class ExtensionBridgeAndThemesTests(unittest.TestCase):
         # Reusing a stale tab when watcher heartbeat is dead must not sendText(watcherCmd) into it.
         stale_block = ext_js.split("if (hasLiveTab && !req.mock) {", 1)[1].split("if (prevEntry) {", 1)[0]
         self.assertNotIn("sendText(watcherCmd", stale_block)
+
+    def test_cli_discovery_node_module_discovers_parses_and_reconciles_without_python(self) -> None:
+        import tempfile
+
+        disc_js_path = (EXT_DIR / "cli_discovery.js").as_posix()
+        ext_js = (EXT_DIR / "extension.js").read_text(encoding="utf-8")
+        self.assertIn("require('./cli_discovery')", ext_js)
+        self.assertIn("discoverProviders({", ext_js)
+        self.assertIn("cliDiscovery.saveRoleConfig", ext_js)
+        self.assertIn("cli_discovery.js", {src.name for src, _ in a2a_toggle.sync_pairs(REPO_ROOT)})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            node_script = (
+                "const fs = require('fs');"
+                "const path = require('path');"
+                f"const disc = require({json.dumps(disc_js_path)});"
+                f"const cfgDir = {json.dumps(Path(tmp).as_posix())};"
+                "const agy = disc.parseAgyModelsOutput('gemini-4\\tGemini 4\\ngpt-6\\tGPT-6\\n');"
+                "const codex = disc.parseCodexModelsJson('log\\n{\"models\":[{\"slug\":\"gpt-5.6\",\"display_name\":\"GPT 5.6\",\"supported_reasoning_levels\":[{\"effort\":\"high\"}]}]}');"
+                "const gem = disc.parseGeminiModelsOutput('Available models:\\ngemini-2.5-pro (Pro)\\nauto (Auto)\\n');"
+                "const kilo = disc.parseKiloModelsOutput('INFO init\\nopenai/gpt-5\\nanthropic/claude\\n');"
+                "const claudeAuth = disc.parseClaudeAuthStatusSummary(JSON.stringify({ loggedIn: true, subscriptionType: 'max' }), '');"
+                "const claudeModels = disc.getClaudeAvailableModels(cfgDir);"
+                "const copilotModels = disc.parseCopilotHelpModels('--model <m> (choices: \"gpt-5.4\", \"claude-sonnet-4.6\")', cfgDir);"
+                "const rec = disc.reconcileSettingsFromProviders(["
+                "  { id: 'agy', installed: false, executable: null },"
+                "  { id: 'codex', installed: false, executable: null },"
+                "  { id: 'claude', installed: true, executable: '/opt/homebrew/bin/claude' },"
+                "  { id: 'gemini', installed: true, executable: '/usr/local/bin/gemini' }"
+                "], { configDir: cfgDir, forceInit: true });"
+                "const nowSec = Math.floor(Date.now() / 1000);"
+                "fs.writeFileSync(path.join(cfgDir, 'providers_cache.json'), JSON.stringify({"
+                "  agy: { ts: nowSec, status: { id: 'agy', installed: false, executable: null, authenticated: false, models: [] } },"
+                "  codex: { ts: nowSec, status: { id: 'codex', installed: false, executable: null, authenticated: false, models: [] } },"
+                "  gemini: { ts: nowSec, status: { id: 'gemini', installed: true, executable: '/usr/local/bin/gemini', authenticated: true, models: gem } },"
+                "  claude: { ts: nowSec, status: { id: 'claude', installed: true, executable: '/opt/homebrew/bin/claude', authenticated: true, models: [] } },"
+                "  copilot: { ts: nowSec, status: { id: 'copilot', installed: false, executable: null, authenticated: false, models: [] } },"
+                "  minimax: { ts: nowSec, status: { id: 'minimax', installed: false, executable: null, authenticated: false, models: [] } },"
+                "  kilocode: { ts: nowSec, status: { id: 'kilocode', installed: false, executable: null, authenticated: false, models: [] } }"
+                "}));"
+                "(async () => {"
+                "  const saved = await disc.saveRoleConfig({ role: 'reviewer', cli: 'gemini', model: 'gemini-2.5-pro', configDir: cfgDir });"
+                "  const bad = await disc.saveRoleConfig({ role: 'reviewer', cli: 'gemini', model: 'nonexistent', configDir: cfgDir });"
+                "  console.log(JSON.stringify({ agy, codex, gem, kilo, claudeAuth, claudeModels, copilotModels, rec, saved, bad }));"
+                "})();"
+            )
+            proc = subprocess.run(
+                ["node", "-e", node_script],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out = json.loads(proc.stdout)
+            self.assertEqual([m["id"] for m in out["agy"]], ["gemini-4", "gpt-6"])
+            self.assertEqual(out["codex"][0]["id"], "gpt-5.6")
+            self.assertEqual([m["id"] for m in out["gem"]], ["gemini-2.5-pro"])
+            self.assertEqual([m["id"] for m in out["kilo"]], ["openai/gpt-5", "anthropic/claude"])
+            self.assertTrue(out["claudeAuth"][0])
+            self.assertIn("max", out["claudeAuth"][1])
+            self.assertIn("opus", [m["id"] for m in out["claudeModels"]])
+            self.assertIn("high", out["claudeModels"][0]["reasoning_efforts"])
+            self.assertEqual([m["id"] for m in out["copilotModels"]], ["gpt-5.4", "claude-sonnet-4.6"])
+            self.assertEqual(out["rec"]["developer"]["cli"], "claude")
+            self.assertEqual(out["rec"]["reviewer"]["cli"], "gemini")
+            self.assertTrue(out["saved"]["ok"])
+            self.assertEqual(out["saved"]["settings"]["reviewer"]["model"], "gemini-2.5-pro")
+            self.assertFalse(out["bad"]["ok"])
 
 
 if __name__ == "__main__":

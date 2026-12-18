@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.5"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.8"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,7 +141,7 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.5"
+    return "0.2.8"
 
 
 def _emit_json(payload: Any) -> None:
@@ -1576,6 +1576,8 @@ def handle_models(
         results = providers.discover_all_providers(
             overrides, provider_ids=target_ids, refresh=refresh
         )
+        if refresh and target_ids is None:
+            _reconcile_settings_from_results(results, force_init=True, quiet=True)
         _emit_json({"providers": results})
         return 0
 
@@ -1586,6 +1588,8 @@ def handle_models(
             results = providers.discover_all_providers(
                 overrides, provider_ids=target_ids, refresh=refresh
             )
+        if refresh and target_ids is None:
+            _reconcile_settings_from_results(results, force_init=True)
         if target_ids is None:
             results = [r for r in results if r.get("installed")]
         print_models_rich(results)
@@ -1594,6 +1598,8 @@ def handle_models(
         results = providers.discover_all_providers(
             overrides, provider_ids=target_ids, refresh=refresh
         )
+        if refresh and target_ids is None:
+            _reconcile_settings_from_results(results, force_init=True)
         if target_ids is None:
             results = [r for r in results if r.get("installed")]
 
@@ -3290,7 +3296,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.5")
+            version = pkg.get("version", "0.2.8")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass
@@ -3374,6 +3380,10 @@ def sync_pairs(source_dir: Path) -> list[tuple[Path, Path]]:
                 (
                     repo_dir / "vscode_extension" / "extension.js",
                     ext_dir / "extension.js",
+                ),
+                (
+                    repo_dir / "vscode_extension" / "cli_discovery.js",
+                    ext_dir / "cli_discovery.js",
                 ),
                 (
                     repo_dir / "vscode_extension" / "README.md",
@@ -3554,52 +3564,101 @@ def _default_source_dir() -> Path:
     return HERE
 
 
-def _auto_configure_initial_settings() -> dict[str, Any]:
-    """Auto-detect installed CLIs and persist initial a2a_config.json when missing."""
-    if coordinator.A2A_SETTINGS_PATH.exists():
+def _reconcile_settings_from_results(
+    results: list[dict[str, Any]], force_init: bool = False, quiet: bool = False
+) -> dict[str, Any]:
+    """Reconcile missing or uninstalled CLI roles against discovered installed CLIs."""
+    exists = coordinator.A2A_SETTINGS_PATH.exists()
+    if not exists and not force_init:
         return coordinator.load_a2a_settings()
 
-    installed: dict[str, str] = {}
-    for pid, adapter in providers.ADAPTERS.items():
-        try:
-            exe = adapter.resolve_executable()
-        except Exception:
-            exe = None
-        if exe:
-            installed[pid] = exe
+    installed_map = {
+        str(item.get("id") or "").strip().lower(): str(item.get("executable") or "").strip()
+        for item in results
+        if item.get("installed") and str(item.get("id") or "").strip()
+    }
+    current = coordinator.load_a2a_settings()
+    if not installed_map:
+        if exists:
+            return current
+        saved = coordinator.save_a2a_settings(current)
+        coordinator.append_log("cli", "Auto-configured initial CLIs (fallback defaults; none detected yet).")
+        return saved
 
     dev_priority = ("agy", "claude", "codex", "gemini", "copilot", "minimax", "kilocode")
     rev_priority = ("codex", "claude", "agy", "gemini", "copilot", "minimax", "kilocode")
 
-    dev_cli = next((p for p in dev_priority if p in installed), "")
-    if not dev_cli and installed:
-        dev_cli = next(iter(installed))
-    if not dev_cli:
-        dev_cli = "agy"
+    dev_cur = dict(current.get("developer") or {})
+    rev_cur = dict(current.get("reviewer") or {})
+    orig_dev_cli = str(dev_cur.get("cli") or "").strip().lower()
+    orig_rev_cli = str(rev_cur.get("cli") or "").strip().lower()
 
-    rev_cli = next((p for p in rev_priority if p in installed and p != dev_cli), "")
-    if not rev_cli:
-        rev_cli = next((p for p in installed if p != dev_cli), "") or dev_cli
+    new_dev_cli = orig_dev_cli if orig_dev_cli in installed_map else ""
+    if not new_dev_cli:
+        new_dev_cli = next((p for p in dev_priority if p in installed_map), "") or next(
+            iter(installed_map)
+        )
 
-    settings = {
-        "version": 2,
-        "developer": {
-            "cli": dev_cli,
-            "executable": installed.get(dev_cli, ""),
-            "model": "",
-            "reasoning_effort": "",
-        },
-        "reviewer": {
-            "cli": rev_cli,
-            "executable": installed.get(rev_cli, ""),
-            "model": "",
-            "reasoning_effort": "",
-        },
-    }
-    saved = coordinator.save_a2a_settings(settings)
-    print(f"[AUTO] Initialized a2a_config.json: developer={dev_cli}, reviewer={rev_cli}")
-    coordinator.append_log("cli", f"Auto-configured initial CLIs: developer={dev_cli}, reviewer={rev_cli}")
+    new_rev_cli = orig_rev_cli if orig_rev_cli in installed_map else ""
+    if not new_rev_cli:
+        new_rev_cli = (
+            next((p for p in rev_priority if p in installed_map and p != new_dev_cli), "")
+            or next((p for p in installed_map if p != new_dev_cli), "")
+            or new_dev_cli
+        )
+
+    changed = not exists
+    for role_cfg, orig_cli, target_cli in (
+        (dev_cur, orig_dev_cli, new_dev_cli),
+        (rev_cur, orig_rev_cli, new_rev_cli),
+    ):
+        detected_exe = installed_map.get(target_cli, "")
+        cur_exe = str(role_cfg.get("executable") or "").strip()
+        cur_exe_ok = bool(cur_exe and Path(cur_exe).exists())
+        if target_cli != orig_cli:
+            role_cfg["cli"] = target_cli
+            role_cfg["executable"] = detected_exe
+            role_cfg["model"] = ""
+            role_cfg["reasoning_effort"] = ""
+            changed = True
+        elif detected_exe and (not cur_exe or not cur_exe_ok):
+            role_cfg["executable"] = detected_exe
+            changed = True
+
+    if not changed:
+        return current
+
+    updated = dict(current)
+    updated["version"] = 2
+    updated["developer"] = dev_cur
+    updated["reviewer"] = rev_cur
+    saved = coordinator.save_a2a_settings(updated)
+    sync_developer_hooks(saved, enabled=not DISABLED_FLAG.exists())
+    action = "Reconciled" if exists else "Initialized"
+    if not quiet:
+        print(f"[AUTO] {action} a2a_config.json: developer={new_dev_cli}, reviewer={new_rev_cli}")
+    coordinator.append_log(
+        "cli", f"{action} CLIs from installed providers: developer={new_dev_cli}, reviewer={new_rev_cli}"
+    )
     return saved
+
+
+def _auto_configure_initial_settings() -> dict[str, Any]:
+    """Auto-detect installed CLIs and persist/reconcile a2a_config.json."""
+    current = coordinator.load_a2a_settings()
+    quick_results: list[dict[str, Any]] = []
+    for pid, adapter in providers.ADAPTERS.items():
+        override = ""
+        for role in ("developer", "reviewer"):
+            if str((current.get(role) or {}).get("cli") or "").strip().lower() == pid:
+                override = str((current.get(role) or {}).get("executable") or "").strip()
+                break
+        try:
+            exe = adapter.resolve_executable(override)
+        except Exception:
+            exe = None
+        quick_results.append({"id": pid, "installed": bool(exe), "executable": exe or ""})
+    return _reconcile_settings_from_results(quick_results, force_init=True)
 
 
 def handle_sync(source_dir: Path) -> int:
@@ -3625,9 +3684,13 @@ def handle_sync(source_dir: Path) -> int:
             "Run 'a2a sync' inside your a2a_cli repo (or pass --source <repo>) to deploy repo edits."
         )
         return 0
-    for shim in write_cmd_shims():
-        print(f"[SYNC] {shim.name} -> {shim}")
-        copied += 1
+    try:
+        for shim in write_cmd_shims():
+            print(f"[SYNC] {shim.name} -> {shim}")
+            copied += 1
+    except OSError as exc:
+        print(f"[WARN] Could not write PATH shims: {exc}", file=sys.stderr)
+        coordinator.append_log("cli", f"Skipped PATH shim install due to OSError: {exc}")
     active_settings = _auto_configure_initial_settings()
     sync_developer_hooks(active_settings, enabled=not DISABLED_FLAG.exists())
     coordinator.append_log("cli", f"Synced {copied} file(s) from {source_dir}.")

@@ -11,10 +11,94 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
 from typing import Any
+
+def _machine_registry_path_dirs() -> list[Path]:
+    """Read Windows User and System PATH entries from the registry cleanly."""
+    if os.name != "nt":
+        return []
+    dirs: list[Path] = []
+    try:
+        import winreg  # type: ignore
+
+        roots = (
+            (winreg.HKEY_CURRENT_USER, r"Environment"),
+            (
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            ),
+        )
+        for root, subkey in roots:
+            try:
+                with winreg.OpenKey(root, subkey) as key:
+                    val, _ = winreg.QueryValueEx(key, "Path")
+                    if isinstance(val, str):
+                        for raw in val.split(os.pathsep):
+                            cleaned = os.path.expandvars(raw.strip().strip('"'))
+                            if cleaned:
+                                dirs.append(Path(cleaned))
+            except OSError:
+                continue
+    except Exception:
+        return []
+    return dirs
+
+
+_POSIX_SHELL_PATH_CACHE: tuple[float, list[Path]] | None = None
+
+
+def _posix_login_shell_path_dirs() -> list[Path]:
+    """Resolve user login-shell PATH directories on macOS/Linux (cached 60s)."""
+    global _POSIX_SHELL_PATH_CACHE
+    if os.name == "nt":
+        return []
+    now = time.time()
+    if _POSIX_SHELL_PATH_CACHE is not None and (now - _POSIX_SHELL_PATH_CACHE[0]) < 60.0:
+        return list(_POSIX_SHELL_PATH_CACHE[1])
+
+    shells: list[str] = []
+    env_shell = (os.environ.get("SHELL") or "").strip()
+    if env_shell and Path(env_shell).exists():
+        shells.append(env_shell)
+    for fallback in ("/bin/bash", "/bin/zsh", "/usr/bin/bash", "/usr/bin/zsh"):
+        if fallback not in shells and Path(fallback).exists():
+            shells.append(fallback)
+    if not shells:
+        shells.append("bash")
+
+    dirs: list[Path] = []
+    for sh in shells[:2]:
+        for flag in ("-lic", "-lc"):
+            try:
+                proc = subprocess.run(
+                    [sh, flag, 'printf "__A2A_PATH__%s__A2A_END__" "$PATH"'],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=3,
+                    check=False,
+                )
+                out = proc.stdout or ""
+                start = out.find("__A2A_PATH__")
+                end = out.find("__A2A_END__", start + 12) if start != -1 else -1
+                if start != -1 and end != -1:
+                    raw_path = out[start + 12 : end]
+                    for entry in raw_path.split(":"):
+                        cleaned = entry.strip()
+                        if cleaned:
+                            dirs.append(Path(cleaned))
+                    break
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+    _POSIX_SHELL_PATH_CACHE = (now, dirs)
+    return list(dirs)
+
 
 def _common_cli_bin_dirs() -> list[Path]:
     """Return common user/global CLI bin directories often missing from GUI IDE PATHs."""
@@ -23,30 +107,104 @@ def _common_cli_bin_dirs() -> list[Path]:
     if os.name == "nt":
         local_app = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
         roaming_app = Path(os.environ.get("APPDATA") or (home / "AppData" / "Roaming"))
+        prog_files = Path(os.environ.get("ProgramFiles") or r"C:\Program Files")
         dirs.extend(
             [
                 home / ".local" / "bin",
                 roaming_app / "npm",
+                local_app / "npm",
+                prog_files / "nodejs",
+                local_app / "Programs" / "nodejs",
+                home / "scoop" / "shims",
+                home / ".volta" / "bin",
+                local_app / "pnpm",
+                local_app / "Yarn" / "bin",
+                local_app / "Microsoft" / "WinGet" / "Links",
+                local_app / "Microsoft" / "WindowsApps",
                 local_app / "agy" / "bin",
                 local_app / "Programs" / "OpenAI" / "Codex" / "bin",
+                local_app / "Programs" / "Microsoft VS Code" / "bin",
                 local_app / "Programs" / "Microsoft VS Code" / "bin" / "copilot-shim",
+                prog_files / "Microsoft VS Code" / "bin",
+                prog_files / "Microsoft VS Code" / "bin" / "copilot-shim",
+                roaming_app / "Code" / "User" / "globalStorage" / "github.copilot-chat" / "copilotCli",
+                home / ".copilot" / "bin",
                 home / ".claude" / "local",
                 home / ".minimax-code",
                 home / ".bun" / "bin",
             ]
         )
+        for env_var in ("NVM_SYMLINK", "NVM_HOME", "PNPM_HOME", "VOLTA_HOME", "BUN_INSTALL"):
+            raw = (os.environ.get(env_var) or "").strip()
+            if raw:
+                p = Path(raw)
+                dirs.append(p / "bin" if env_var in ("VOLTA_HOME", "BUN_INSTALL") else p)
+        dirs.extend(_machine_registry_path_dirs())
     else:
+        dirs.extend(_posix_login_shell_path_dirs())
         dirs.extend(
             [
                 home / ".local" / "bin",
                 home / ".claude" / "local",
+                home / ".copilot" / "bin",
                 home / ".npm-global" / "bin",
+                home / ".volta" / "bin",
                 home / ".bun" / "bin",
+                home / ".local" / "share" / "pnpm",
+                home / ".cargo" / "bin",
+                home / "bin",
                 Path("/opt/homebrew/bin"),
+                Path("/opt/homebrew/sbin"),
                 Path("/usr/local/bin"),
+                Path("/Applications/Antigravity.app/Contents/Resources/app/bin"),
             ]
         )
-    return [d for d in dirs if d.is_dir()]
+        for glob_parent, pattern in (
+            (home / ".nvm" / "versions" / "node", "*/bin"),
+            (home / ".fnm" / "node-versions", "*/installation/bin"),
+        ):
+            try:
+                if glob_parent.is_dir():
+                    dirs.extend(sorted(glob_parent.glob(pattern), reverse=True))
+            except OSError:
+                pass
+
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for d in dirs:
+        try:
+            key = str(d).lower() if os.name == "nt" else str(d)
+            if key in seen:
+                continue
+            seen.add(key)
+            if d.is_dir():
+                unique.append(d)
+        except OSError:
+            continue
+    return unique
+
+
+def _probe_env() -> dict[str, str]:
+    """Return environment dict with common CLI & runtime bin directories prepended to PATH."""
+    env = os.environ.copy()
+    extra = [str(d) for d in _common_cli_bin_dirs()]
+    if not extra:
+        return env
+    path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    current = env.get(path_key, "")
+    merged: list[str] = []
+    seen: set[str] = set()
+    for entry in [*extra, *current.split(os.pathsep)]:
+        cleaned = entry.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower() if os.name == "nt" else cleaned
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(cleaned)
+    env[path_key] = os.pathsep.join(merged)
+    return env
 
 
 def _codex_extension_bins() -> tuple[Path, ...]:
@@ -115,6 +273,7 @@ def _run_probe(
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=_probe_env(),
             timeout=timeout,
             check=False,
         )
@@ -711,25 +870,91 @@ class ClaudeCodeAdapter(CLIAdapter):
         Path.home() / ".claude" / "local" / "claude",
         Path.home() / "AppData" / "Roaming" / "npm" / "claude.cmd",
     )
-    discovery_supported = False
+    discovery_supported = True
     supports_reasoning_effort = True
     default_efforts = ("low", "medium", "high", "max")
     supports_native_stop_hook = True
     hook_protocol = "claude"
     supports_session_resume = True
 
+    @staticmethod
+    def _parse_auth_status_summary(out: str, err: str) -> tuple[bool | None, str]:
+        raw = (out or err or "").strip()
+        if raw.startswith("{"):
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    if data.get("loggedIn") is False:
+                        return False, "Not logged in (run 'claude auth login')."
+                    sub = str(
+                        data.get("subscriptionType")
+                        or data.get("billing")
+                        or data.get("authMethod")
+                        or ""
+                    ).strip()
+                    email = str(data.get("email") or "").strip()
+                    parts = [p for p in (sub, email) if p]
+                    return True, f"Authenticated ({', '.join(parts)})" if parts else "Authenticated"
+            except (json.JSONDecodeError, ValueError):
+                pass
+        first_line = raw.splitlines()[0] if raw else "Authenticated"
+        return True, first_line
+
+    @classmethod
+    def _available_models(cls) -> list[dict[str, Any]]:
+        efforts = list(cls.default_efforts)
+        presets = [
+            ("best", "Best (Account highest tier)"),
+            ("opus", "Claude Opus (Latest)"),
+            ("sonnet", "Claude Sonnet (Latest)"),
+            ("haiku", "Claude Haiku (Fast)"),
+            ("opusplan", "Opus Plan (Opus plan + Sonnet exec)"),
+            ("sonnet[1m]", "Claude Sonnet [1M context]"),
+        ]
+        seen: set[str] = set()
+        models: list[dict[str, Any]] = []
+        settings_path = Path.home() / ".claude" / "settings.json"
+        if settings_path.is_file():
+            try:
+                cfg = json.loads(settings_path.read_text(encoding="utf-8-sig"))
+                if isinstance(cfg, dict):
+                    cur_model = str(cfg.get("model") or "").strip()
+                    if cur_model and cur_model.lower() not in {p[0] for p in presets}:
+                        seen.add(cur_model.lower())
+                        models.append(
+                            {
+                                "id": cur_model,
+                                "label": f"{cur_model} (Configured)",
+                                "reasoning_efforts": list(efforts),
+                                "default_effort": "",
+                            }
+                        )
+            except (OSError, json.JSONDecodeError):
+                pass
+        for slug, label in presets:
+            if slug.lower() in seen:
+                continue
+            seen.add(slug.lower())
+            models.append(
+                {
+                    "id": slug,
+                    "label": label,
+                    "reasoning_efforts": list(efforts),
+                    "default_effort": "",
+                }
+            )
+        return models
+
     def check_auth_and_models(
         self, executable: str
     ) -> tuple[bool | None, str, list[dict[str, Any]], str | None]:
         rc, out, err, run_err = _run_probe([executable, "auth", "status"], timeout=10)
+        models = self._available_models()
         if not run_err and rc == 0:
-            msg = (out or err).strip().splitlines()[0] if (out or err).strip() else "Authenticated"
-            return (
-                True,
-                msg,
-                [],
-                "Claude Code does not expose a local model list command; use Default/Auto or manual entry.",
-            )
+            authed, msg = self._parse_auth_status_summary(out, err)
+            if authed is False:
+                return False, msg, [], "Authentication required."
+            return True, msg, models, None
         if not run_err and rc != 0 and _looks_like_auth_error(f"{out}\n{err}"):
             return False, (err or out).strip().splitlines()[0], [], "Authentication required."
 
@@ -739,14 +964,14 @@ class ClaudeCodeAdapter(CLIAdapter):
             return (
                 True,
                 "Credentials detected (env or ~/.claude/.credentials.json)",
-                [],
-                "Claude Code does not expose a local model list command; use Default/Auto or manual entry.",
+                models,
+                None,
             )
         return (
             None,
-            "Installed (auth status unverified; model discovery unsupported)",
-            [],
-            "Claude Code does not expose a local model list command; use Default/Auto or manual entry.",
+            "Installed (auth status unverified)",
+            models,
+            None,
         )
 
     def build_interactive_cmd(
@@ -826,6 +1051,47 @@ class CopilotAdapter(CLIAdapter):
     hook_protocol = "copilot"
     supports_session_resume = True
 
+    @classmethod
+    def _discover_models(cls, executable: str) -> list[dict[str, Any]]:
+        efforts = list(cls.default_efforts)
+        seen: set[str] = set()
+        models: list[dict[str, Any]] = []
+        cfg_file = Path.home() / ".copilot" / "config.json"
+        if cfg_file.is_file():
+            try:
+                cfg = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+                if isinstance(cfg, dict):
+                    cur_model = str(cfg.get("model") or "").strip()
+                    if cur_model:
+                        seen.add(cur_model.lower())
+                        models.append(
+                            {
+                                "id": cur_model,
+                                "label": f"{cur_model} (Configured)",
+                                "reasoning_efforts": list(efforts),
+                                "default_effort": "",
+                            }
+                        )
+            except (OSError, json.JSONDecodeError):
+                pass
+        rc, out, _, run_err = _run_probe([executable, "--help"], timeout=10)
+        if not run_err and rc == 0 and out:
+            match = re.search(r"--model\b.*?\(choices:\s*([^)]+)\)", out, flags=re.IGNORECASE | re.DOTALL)
+            if match:
+                for raw_choice in re.findall(r'"([^"]+)"', match.group(1)):
+                    slug = raw_choice.strip()
+                    if slug and slug.lower() not in seen:
+                        seen.add(slug.lower())
+                        models.append(
+                            {
+                                "id": slug,
+                                "label": slug,
+                                "reasoning_efforts": list(efforts),
+                                "default_effort": "",
+                            }
+                        )
+        return models
+
     def check_auth_and_models(
         self, executable: str
     ) -> tuple[bool | None, str, list[dict[str, Any]], str | None]:
@@ -840,18 +1106,20 @@ class CopilotAdapter(CLIAdapter):
         )
         copilot_dir = Path.home() / ".copilot"
         ver_line = (out or "").strip().splitlines()[0] if (out or "").strip() else "Installed"
+        models = self._discover_models(executable)
+        note = None if models else "Copilot CLI does not expose a local model list command; use Default/Auto or manual entry."
         if has_env or (copilot_dir / "config.json").exists() or copilot_dir.exists():
             return (
                 True,
                 f"{ver_line} (authenticated/configured)",
-                [],
-                "Copilot CLI does not expose a local model list command; use Default/Auto or manual entry.",
+                models,
+                note,
             )
         return (
             None,
             f"{ver_line} (auth unverified; run 'copilot login' if needed)",
-            [],
-            "Copilot CLI does not expose a local model list command; use Default/Auto or manual entry.",
+            models,
+            note,
         )
 
     def build_interactive_cmd(
@@ -1413,13 +1681,36 @@ def discover_all_providers(
 
     probed_results: dict[str, dict[str, Any]] = {}
     if to_probe:
+        probe_map = dict(to_probe)
         with ThreadPoolExecutor(max_workers=min(8, len(to_probe))) as pool:
             futs = {
                 pid: pool.submit(adapter.probe, overrides.get(pid, ""))
                 for pid, adapter in to_probe
             }
             for pid, fut in futs.items():
-                status = fut.result()
+                try:
+                    status = fut.result()
+                except Exception as exc:
+                    adapter = probe_map[pid]
+                    status = {
+                        "id": pid,
+                        "display_name": adapter.display_name,
+                        "installed": False,
+                        "executable": None,
+                        "authenticated": False,
+                        "auth_detail": f"Probe failed: {exc}",
+                        "discovery_supported": adapter.discovery_supported,
+                        "discovery_error": str(exc),
+                        "models": [],
+                        "supports_manual_model": True,
+                        "supports_reasoning_effort": adapter.supports_reasoning_effort,
+                        "supported_efforts": list(adapter.default_efforts),
+                        "supports_native_stop_hook": adapter.supports_native_stop_hook,
+                        "hook_protocol": adapter.hook_protocol,
+                        "hook_timeout_limit_sec": adapter.hook_timeout_limit_sec,
+                        "supports_session_resume": adapter.supports_session_resume,
+                        "supports_interactive_prompt": adapter.supports_interactive_prompt,
+                    }
                 probed_results[pid] = status
                 cache[pid] = {"ts": time.time(), "status": status}
         _save_provider_cache(cache)

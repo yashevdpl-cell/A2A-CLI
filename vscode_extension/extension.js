@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const cliDiscovery = require('./cli_discovery');
 
 const CONFIG_DIR = path.join(os.homedir(), '.gemini', 'config');
 const ALIVE_PATH = path.join(CONFIG_DIR, 'vscode_bridge_alive.json');
@@ -37,6 +38,7 @@ let outputChannel = null;
 let dashboardPanel = null;
 let cachedProviders = null;
 let providersInFlight = null;
+let lastProvidersError = '';
 let cachedPythonExe = null;
 let extensionRootPath = __dirname;
 
@@ -268,27 +270,44 @@ function loadA2AConfig() {
   }
 }
 
-function resolvePythonExecutable() {
+function isUsablePython(binPath, envObj) {
+  if (!binPath) return false;
+  try {
+    execFileSync(
+      binPath,
+      ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'],
+      { timeout: 2500, windowsHide: true, stdio: 'ignore', env: envObj || process.env }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findUsablePython() {
+  const envSnap = cliDiscovery.getEnrichedEnv();
   try {
     const configured = vscode.workspace.getConfiguration('a2a').get('pythonPath');
-    if (typeof configured === 'string' && configured.trim()) {
+    if (typeof configured === 'string' && configured.trim() && isUsablePython(configured.trim(), envSnap.env)) {
       return configured.trim();
     }
   } catch {
     // Ignore workspace config lookup errors.
   }
-  if (process.env.A2A_PYTHON) {
+  if (process.env.A2A_PYTHON && isUsablePython(process.env.A2A_PYTHON, envSnap.env)) {
     return process.env.A2A_PYTHON;
   }
-  if (cachedPythonExe) {
+  if (cachedPythonExe && isUsablePython(cachedPythonExe, envSnap.env)) {
     return cachedPythonExe;
   }
+  cachedPythonExe = null;
+
   try {
     const shimPath = path.join(os.homedir(), '.local', 'bin', 'a2a.cmd');
     if (fs.existsSync(shimPath)) {
       const raw = fs.readFileSync(shimPath, 'utf8');
       const m = /"([^"\r\n]*python[^"\r\n]*)"/i.exec(raw);
-      if (m && m[1] && fs.existsSync(m[1])) {
+      if (m && m[1] && fs.existsSync(m[1]) && isUsablePython(m[1], envSnap.env)) {
         cachedPythonExe = m[1];
         return cachedPythonExe;
       }
@@ -296,14 +315,25 @@ function resolvePythonExecutable() {
   } catch {
     // Fallback to PATH lookup.
   }
-  const candidates = os.platform() === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+
+  const candidates = [];
+  if (os.platform() === 'win32') {
+    candidates.push('python', 'python3');
+  } else {
+    if (envSnap.commandMap && envSnap.commandMap.python3) candidates.push(envSnap.commandMap.python3);
+    if (envSnap.commandMap && envSnap.commandMap.python) candidates.push(envSnap.commandMap.python);
+    candidates.push(
+      '/opt/homebrew/bin/python3',
+      '/usr/local/bin/python3',
+      path.join(os.homedir(), '.pyenv', 'shims', 'python3'),
+      'python3',
+      'python'
+    );
+  }
   for (const bin of candidates) {
-    try {
-      execFileSync(bin, ['--version'], { timeout: 2000, windowsHide: true, stdio: 'ignore' });
+    if (isUsablePython(bin, envSnap.env)) {
       cachedPythonExe = bin;
       return cachedPythonExe;
-    } catch {
-      // Try next candidate.
     }
   }
   if (os.platform() === 'win32') {
@@ -311,32 +341,41 @@ function resolvePythonExecutable() {
       const resolvedPy = execFileSync(
         'py',
         ['-3', '-c', 'import sys; print(sys.executable)'],
-        { timeout: 3000, windowsHide: true, encoding: 'utf8' }
+        { timeout: 3000, windowsHide: true, encoding: 'utf8', env: envSnap.env }
       ).trim();
-      if (resolvedPy && fs.existsSync(resolvedPy)) {
+      if (resolvedPy && fs.existsSync(resolvedPy) && isUsablePython(resolvedPy, envSnap.env)) {
         cachedPythonExe = resolvedPy;
         return cachedPythonExe;
       }
     } catch {
       // Try common Windows Python install directories next.
     }
-    try {
-      const localPyRoot = path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Python');
-      if (fs.existsSync(localPyRoot)) {
-        const dirs = fs.readdirSync(localPyRoot).filter((d) => /^Python3\d+$/i.test(d)).sort().reverse();
-        for (const d of dirs) {
-          const exe = path.join(localPyRoot, d, 'python.exe');
-          if (fs.existsSync(exe)) {
-            cachedPythonExe = exe;
-            return cachedPythonExe;
+    const winRoots = [
+      path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Python'),
+      path.join(process.env.ProgramFiles || 'C:\\Program Files'),
+    ];
+    for (const rootDir of winRoots) {
+      try {
+        if (fs.existsSync(rootDir)) {
+          const dirs = fs.readdirSync(rootDir).filter((d) => /^Python3\d+$/i.test(d)).sort().reverse();
+          for (const d of dirs) {
+            const exe = path.join(rootDir, d, 'python.exe');
+            if (fs.existsSync(exe) && isUsablePython(exe, envSnap.env)) {
+              cachedPythonExe = exe;
+              return cachedPythonExe;
+            }
           }
         }
+      } catch {
+        // Ignore directory scan failure.
       }
-    } catch {
-      // Fallback to default command name.
     }
   }
-  return os.platform() === 'win32' ? 'python' : 'python3';
+  return null;
+}
+
+function resolvePythonExecutable() {
+  return findUsablePython() || (os.platform() === 'win32' ? 'python' : 'python3');
 }
 
 function resolveToggleScriptPath() {
@@ -375,20 +414,29 @@ function ensureBundledCliSynced(context) {
     stampedVersion !== extVersion;
   if (!needsSync) return false;
 
-  const pyBin = resolvePythonExecutable();
+  const pyBin = findUsablePython();
+  if (!pyBin) {
+    logLine('Python 3.10+ not detected; skipping bundled Python hook sync (Node CLI discovery remains active).');
+    fetchProvidersPayload(true)
+      .then(() => {
+        updateStatusBar();
+        if (dashboardPanel && dashboardPanel.visible) {
+          pushDashboardState(false);
+        }
+      })
+      .catch(() => {});
+    return true;
+  }
+
   logLine(`Auto-syncing bundled A2A CLI (${extVersion}) to ${CONFIG_DIR}...`);
   execFile(
     pyBin,
     ['-B', bundledToggle, 'sync', '--source', bundledDir],
-    { timeout: 30000, windowsHide: true },
-    (err, stdout, stderr) => {
+    { timeout: 30000, windowsHide: true, env: cliDiscovery.getEnrichedEnv().env },
+    (err) => {
       if (err) {
         logLine(`Bundled CLI auto-sync failed: ${err.message || err}`);
-        if (err.code === 'ENOENT') {
-          vscode.window.showWarningMessage(
-            'A2A: Python 3.11+ is required but was not found on PATH. Install Python or set A2A_PYTHON.'
-          );
-        }
+        fetchProvidersPayload(true).catch(() => {});
         return;
       }
       try {
@@ -397,11 +445,14 @@ function ensureBundledCliSynced(context) {
         // Non-fatal stamp write error.
       }
       logLine(`Bundled CLI auto-sync complete (${extVersion}).`);
-      updateStatusBar();
-      fetchProvidersPayload(true).catch(() => {});
-      if (dashboardPanel && dashboardPanel.visible) {
-        pushDashboardState(true);
-      }
+      fetchProvidersPayload(true)
+        .then(() => {
+          updateStatusBar();
+          if (dashboardPanel && dashboardPanel.visible) {
+            pushDashboardState(false);
+          }
+        })
+        .catch(() => {});
     }
   );
   return true;
@@ -414,7 +465,7 @@ function runA2ACli(args, timeoutMs = 20000) {
     execFile(
       pyBin,
       ['-B', toggleScript, ...args],
-      { timeout: timeoutMs, windowsHide: true },
+      { timeout: timeoutMs, windowsHide: true, env: cliDiscovery.getEnrichedEnv().env },
       (err, stdout, stderr) => {
         const outStr = (stdout || '').trim();
         const errStr = (stderr || '').trim();
@@ -2062,12 +2113,25 @@ async function fetchProvidersPayload(force = false) {
   if (!force && providersInFlight) {
     return providersInFlight;
   }
-  const cliArgs = force ? ['models', '--refresh', '--json'] : ['models', '--json'];
-  providersInFlight = runA2ACli(cliArgs, 45000)
-    .then((res) => {
-      if (res.ok && res.data && Array.isArray(res.data.providers) && res.data.providers.length > 0) {
-        cachedProviders = res.data.providers;
+  providersInFlight = cliDiscovery
+    .discoverProviders({
+      forceRefresh: force,
+      configDir: CONFIG_DIR,
+    })
+    .then((providersList) => {
+      if (Array.isArray(providersList) && providersList.length > 0) {
+        cachedProviders = providersList;
+        lastProvidersError = '';
+      } else {
+        lastProvidersError = 'No providers returned by native CLI discovery.';
+        logLine(`Provider discovery returned empty list (force=${force}).`);
       }
+      return cachedProviders || [];
+    })
+    .catch((err) => {
+      const detail = (err && (err.message || String(err))) || 'Native CLI discovery failed.';
+      lastProvidersError = detail;
+      logLine(`Provider discovery failed (force=${force}): ${detail}`);
       return cachedProviders || [];
     })
     .finally(() => {
@@ -2111,6 +2175,13 @@ async function pushDashboardState(forceProviders = false) {
         providers: providersList,
         dashboardTheme,
       });
+      if (!forceProviders && providersList.length === 0 && lastProvidersError) {
+        dashboardPanel.webview.postMessage({
+          type: 'feedback',
+          ok: false,
+          text: `CLI/model discovery failed: ${lastProvidersError}.`,
+        });
+      }
     }
   }
 }
@@ -2165,11 +2236,27 @@ function openDashboard() {
     } else if (msg.type === 'refreshModels') {
       await pushDashboardState(true);
       if (dashboardPanel) {
-        dashboardPanel.webview.postMessage({
-          type: 'feedback',
-          ok: true,
-          text: 'Model catalog and authentication status refreshed.',
-        });
+        const list = Array.isArray(cachedProviders) ? cachedProviders : [];
+        const installedCount = list.filter((p) => p && p.installed).length;
+        if (lastProvidersError) {
+          dashboardPanel.webview.postMessage({
+            type: 'feedback',
+            ok: false,
+            text: `Refresh failed: ${lastProvidersError}`,
+          });
+        } else if (installedCount === 0) {
+          dashboardPanel.webview.postMessage({
+            type: 'feedback',
+            ok: false,
+            text: 'No supported AI CLIs found in shell PATH or default folders. Install one and click Refresh Models.',
+          });
+        } else {
+          dashboardPanel.webview.postMessage({
+            type: 'feedback',
+            ok: true,
+            text: `Model catalog and authentication status refreshed (${installedCount} installed CLI(s) found).`,
+          });
+        }
       }
     } else if (msg.type === 'toggleGlobal') {
       const res = await toggleGlobalMode();
@@ -2198,26 +2285,40 @@ function openDashboard() {
       }
       await pushDashboardState(false);
     } else if (msg.type === 'saveRole') {
-      const args = [
-        'configure',
-        '--role',
-        msg.role,
-        '--cli',
-        msg.cli,
-        '--model',
-        msg.model || 'auto',
-        '--effort',
-        msg.effort || 'default',
-        '--json',
-      ];
-      if (msg.manual) {
-        args.push('--manual');
+      let savedOk = false;
+      let errText = 'Failed to save configuration.';
+      if (findUsablePython()) {
+        const args = [
+          'configure',
+          '--role',
+          msg.role,
+          '--cli',
+          msg.cli,
+          '--model',
+          msg.model || 'auto',
+          '--effort',
+          msg.effort || 'default',
+          '--json',
+        ];
+        if (msg.manual) {
+          args.push('--manual');
+        }
+        const res = await runA2ACli(args, 25000);
+        savedOk = res.ok && (!res.data || res.data.ok !== false);
+        errText = (res.data && res.data.error) || res.stderr || errText;
+      } else {
+        const nodeRes = await cliDiscovery.saveRoleConfig({
+          role: msg.role,
+          cli: msg.cli,
+          model: msg.model || 'auto',
+          effort: msg.effort || 'default',
+          manual: Boolean(msg.manual),
+          configDir: CONFIG_DIR,
+        });
+        savedOk = nodeRes.ok;
+        errText = nodeRes.error || errText;
       }
-      const res = await runA2ACli(args, 25000);
       if (dashboardPanel) {
-        const errText =
-          (res.data && res.data.error) || res.stderr || 'Failed to save configuration.';
-        const savedOk = res.ok && (!res.data || res.data.ok !== false);
         dashboardPanel.webview.postMessage({
           type: 'feedback',
           ok: savedOk,
