@@ -691,11 +691,14 @@ class CodexAdapter(CLIAdapter):
         model: str = "",
         reasoning_effort: str = "",
     ) -> list[str]:
+        sandbox_mode = "danger-full-access" if os.name == "nt" else "workspace-write"
         cmd = [
             executable,
             "exec",
             "--sandbox",
-            "workspace-write",
+            sandbox_mode,
+            "-c",
+            'approval_policy="never"',
             "--skip-git-repo-check",
         ]
         if model:
@@ -714,11 +717,14 @@ class CodexAdapter(CLIAdapter):
         schema_rel: str = "",
         audit_json_rel: str = "",
     ) -> list[str]:
+        sandbox_mode = "danger-full-access" if os.name == "nt" else "workspace-write"
         cmd = [
             executable,
             "exec",
             "--sandbox",
-            "workspace-write",
+            sandbox_mode,
+            "-c",
+            'approval_policy="never"',
             "--skip-git-repo-check",
         ]
         if schema_rel:

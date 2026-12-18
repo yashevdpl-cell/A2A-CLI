@@ -1,10 +1,10 @@
 # Technical Decisions & Trade-Offs
 
 ## D-1: Split VS Code Panes Instead of External PowerShell Popups
-- **Decision:** Keep all terminals inside the active VS Code window using `a2a-codex-bridge`'s auto-split native Reviewer terminal tabs (or standalone `codex-watch`), reusing the Reviewer pane across iterations.
+- **Decision:** Keep all terminals inside the active VS Code window using `A2A Multi-CLI Studio`'s auto-split native Reviewer terminal tabs (or standalone `codex-watch`), reusing the Reviewer pane across iterations.
 
 ## D-2: Multi-Terminal Reviewer Auto-Popup Outside VS Code
-- **Decision:** In VS Code, `a2a-codex-bridge` splits/reuses an integrated Reviewer tab; if a manual `codex-watch` pane is running, hooks delegate to it. When running in **any external terminal** (Windows Terminal, plain PowerShell, Cursor, Windsurf, JetBrains, `tmux`, macOS/Linux) with VS Code Bridge offline, `codex_stop_review.py` automatically launches `codex_watcher.py --interactive-pane` (`wt -w 0 split-pane -V`, `tmux split-window -h`, or native console window) running the real interactive Reviewer CLI (bypassable via `A2A_NO_POPUP=1`).
+- **Decision:** In VS Code, `A2A Multi-CLI Studio` splits/reuses an integrated Reviewer tab; if a manual `codex-watch` pane is running, hooks delegate to it. When running in **any external terminal** (Windows Terminal, plain PowerShell, Cursor, Windsurf, JetBrains, `tmux`, macOS/Linux) with VS Code Bridge offline, `codex_stop_review.py` automatically launches `codex_watcher.py --interactive-pane` (`wt -w 0 split-pane -V`, `tmux split-window -h`, or native console window) running the real interactive Reviewer CLI (bypassable via `A2A_NO_POPUP=1`).
 
 ## D-3: Strict Developer vs. Reviewer Split
 - **Decision:** Developer CLIs receive `STRICT_DEVELOPER_INSTRUCTIONS` (via native rules, `--append-system-prompt`, `BeforeAgent`/`userPromptSubmitted` hooks, or Kilo's `experimental.chat.system.transform` plugin, disabled whenever `.review_pending` exists) restricting them to `.workflow/requirement.md` and application code only—never test files and never manual/unit execution.

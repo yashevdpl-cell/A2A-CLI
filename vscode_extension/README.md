@@ -22,7 +22,7 @@ Pair **any** AI coding CLI as **Developer** with **any** other CLI as **Reviewer
 
 ```text
   ╭───────────────────────────────────────────────────────────────────────────────────╮
-  │  ◆ A2A STUDIO  ·  MULTI-CLI SPLIT-TERMINAL ORCHESTRATOR  ·  v0.2.0                │
+  │  ◆ A2A STUDIO  ·  MULTI-CLI SPLIT-TERMINAL ORCHESTRATOR  ·  v0.2.11               │
   ├───────────────────────────────────────────────────────────────────────────────────┤
   │                                                                                   │
   │   ┌─────────────────────────┐    Request IPC     ┌─────────────────────────┐      │
@@ -42,7 +42,7 @@ Pair **any** AI coding CLI as **Developer** with **any** other CLI as **Reviewer
 ## Zero-Setup Quick Start
 
 1. **Install the extension** (`a2a-orchestrator.a2a-multi-cli` or `.vsix` via **Extensions → Install from VSIX...**).
-2. **Ensure Python `>= 3.11`** and at least one supported AI CLI (`agy`, `codex`, `claude`, `copilot`, `gemini`, `mcode`, `kilo`) are on your `PATH`.
+2. **Have at least one supported AI CLI** (`agy`, `codex`, `claude`, `copilot`, `gemini`, `mcode`, `kilo`) installed. CLI/model discovery and Dashboard configuration work out-of-the-box without Python (`bash`/`zsh` on macOS/Linux, Registry/`where.exe` on Windows); **Python `>= 3.11`** powers the `a2a` CLI and hook orchestration loop.
 3. **Reload VS Code** — on first activation, the extension **automatically**:
    - Deploys the bundled A2A runtime & hooks to `~/.gemini/config/hooks/`.
    - Detects your installed CLIs and configures your initial Developer + Reviewer pair.

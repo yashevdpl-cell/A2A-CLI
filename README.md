@@ -41,8 +41,8 @@ Pair **any** supported AI coding CLI as **Developer** with **any** other CLI as 
 ## Quick Start
 
 ### Option 1: Zero-Setup VS Code Extension (Recommended)
-1. Install **`A2A Multi-CLI Orchestrator`** (`a2a-orchestrator.a2a-multi-cli`) from VS Code Marketplace, or install `vscode_extension/a2a-multi-cli-0.2.0.vsix` (**Extensions → `...` → Install from VSIX...**).
-2. Ensure **Python `>= 3.11`** and at least one supported AI CLI (`agy`, `codex`, `claude`, `copilot`, `gemini`, `mcode`, `kilo`) are on your `PATH`.
+1. Install **`A2A Multi-CLI Studio`** (`a2a-orchestrator.a2a-multi-cli`) from VS Code Marketplace, or install `vscode_extension/a2a-multi-cli-0.2.11.vsix` (**Extensions → `...` → Install from VSIX...**).
+2. Install at least one supported AI CLI (`agy`, `codex`, `claude`, `copilot`, `gemini`, `mcode`, `kilo`). CLI/model discovery and Dashboard configuration run natively in Node.js (using login-shell `bash`/`zsh` on macOS/Linux and Registry/`where.exe` on Windows); **Python `>= 3.11`** is used for the `a2a` CLI and hook orchestration loop.
 3. Reload VS Code — the extension **automatically** deploys the bundled Python runtime to `~/.gemini/config/hooks/`, detects your installed CLIs, and arms native hooks.
 4. Click **A2A** in the bottom-right status bar (`Ctrl+Alt+A D` / `Cmd+Alt+A D`) to open the **Control Dashboard**.
 
@@ -98,7 +98,7 @@ Supports **7 built-in CLIs** plus custom CLIs via `~/.gemini/config/custom_provi
 
 ---
 
-## CLI Command Reference (`a2a` v0.2.0)
+## CLI Command Reference (`a2a` v0.2.11)
 
 | Command | Description |
 | :--- | :--- |
@@ -156,7 +156,8 @@ A2A-CLI/
 ├── vscode_extension/
 │   ├── README.md              # VS Code Marketplace page & extension guide
 │   ├── LICENSE                # MIT License
-│   ├── package.json           # `a2a-orchestrator.a2a-multi-cli` v0.2.0 manifest
+│   ├── package.json           # `a2a-orchestrator.a2a-multi-cli` v0.2.11 manifest
+│   ├── cli_discovery.js       # Native Node.js CLI/model discovery & role config (zero Python dependency)
 │   ├── extension.js           # Auto-sync, cross-platform bridge, theme-synced status bar & split-pane launcher
 │   ├── scripts/bundle_cli.js  # Packages `cli/` into `bundled_cli/` for self-contained VSIX builds
 │   ├── assets/                # Extension icon (`icon.png`) & hero banner (`banner.png`)
@@ -182,5 +183,5 @@ A2A-CLI/
 ## Runtime Requirements
 
 - **Python:** `>= 3.11` (core orchestration uses stdlib only; optional `textual>=4.0` and `rich>=13.0` via `pip install -e ".[tui]"` enable the full-screen `a2a tui` Studio and rich CLI visuals, with automatic plain fallback)
-- **VS Code Extension:** `a2a-orchestrator.a2a-multi-cli` (`0.2.0`) with bundled Python CLI & pre-built assets in `vscode_extension/media/` (`Node.js` required only if rebuilding `vscode_extension/dashboard/` or packaging `.vsix`)
+- **VS Code Extension:** `a2a-orchestrator.a2a-multi-cli` (`0.2.11`) with bundled Python CLI, native Node.js CLI/model discovery (`cli_discovery.js`), & pre-built assets in `vscode_extension/media/` (`Node.js` required only if rebuilding `vscode_extension/dashboard/` or packaging `.vsix`)
 - **Supported CLIs:** `agy`, `codex`, `copilot`, `mcode` (MiniMax), `gemini`, `kilo`/`kilocode`, `claude`, plus custom CLIs

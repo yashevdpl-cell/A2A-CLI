@@ -204,6 +204,11 @@ class ProvidersAndMultiCliTests(unittest.TestCase):
         self.assertIn('model_reasoning_effort="high"', codex_cmd)
 
         expected_sandbox = "danger-full-access" if os.name == "nt" else "workspace-write"
+        self.assertIn(expected_sandbox, codex_cmd)
+        self.assertIn('approval_policy="never"', codex_cmd)
+        codex_dev_exec = providers.CodexAdapter().build_developer_cmd("codex.exe", "Fix bug")
+        self.assertIn(expected_sandbox, codex_dev_exec)
+        self.assertIn('approval_policy="never"', codex_dev_exec)
         codex_interactive = providers.CodexAdapter().build_interactive_cmd(
             "codex.exe", model="gpt-5.6-luna", reasoning_effort="low"
         )
