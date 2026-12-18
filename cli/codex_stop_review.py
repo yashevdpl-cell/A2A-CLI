@@ -844,6 +844,59 @@ def _handle_agy_interactive_review(
     )
 
 
+def _auto_disable_if_extension_uninstalled() -> bool:
+    """If A2A was deployed by the VS Code extension and that extension is gone/obsolete, disarm hooks."""
+    stamp_path = CONFIG_DIR / ".ext_install_path"
+    if not stamp_path.exists():
+        return False
+    try:
+        raw_path = stamp_path.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return False
+    if not raw_path:
+        return False
+    ext_path = Path(raw_path)
+    ext_parent = ext_path.parent
+    obsolete: dict[str, Any] = {}
+    obsolete_file = ext_parent / ".obsolete"
+    if obsolete_file.is_file():
+        try:
+            loaded = json.loads(obsolete_file.read_text(encoding="utf-8-sig"))
+            if isinstance(loaded, dict):
+                obsolete = loaded
+        except (OSError, json.JSONDecodeError):
+            obsolete = {}
+
+    has_active_ext = False
+    if ext_path.is_dir() and not obsolete.get(ext_path.name, False):
+        has_active_ext = True
+    elif ext_parent.is_dir():
+        for candidate in ext_parent.glob("a2a-orchestrator.a2a-multi-cli-*"):
+            if candidate.is_dir() and not obsolete.get(candidate.name, False):
+                has_active_ext = True
+                break
+
+    if has_active_ext:
+        return False
+
+    try:
+        coordinator.atomic_write_text(DISABLED_FLAG_PATH, "off\n")
+    except OSError:
+        pass
+    try:
+        import a2a_toggle  # type: ignore
+
+        a2a_toggle.sync_developer_hooks(coordinator.load_a2a_settings(), enabled=False)
+    except Exception:
+        pass
+    try:
+        stamp_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    log("VS Code extension uninstalled; auto-disabled A2A and disarmed CLI hooks.")
+    return True
+
+
 def run_stop_review(
     hook_input: dict,
     protocol: str = "agy",
@@ -858,7 +911,7 @@ def run_stop_review(
         log("A2A_SKIP_STOP_HOOK=1; allowing stop.")
         return _done("allow")
 
-    if DISABLED_FLAG_PATH.exists():
+    if DISABLED_FLAG_PATH.exists() or _auto_disable_if_extension_uninstalled():
         log("A2A mode is OFF (a2a_disabled flag present); allowing stop.")
         return _done("allow")
 

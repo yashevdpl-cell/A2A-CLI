@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.2"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.3"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,7 +141,7 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.2"
+    return "0.2.3"
 
 
 def _emit_json(payload: Any) -> None:
@@ -3256,7 +3256,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.2")
+            version = pkg.get("version", "0.2.3")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass

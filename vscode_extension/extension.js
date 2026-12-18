@@ -21,6 +21,7 @@ const RULE_ACTIVE = path.join(CONFIG_DIR, 'rules', 'codex_handoff.md');
 const RULE_DISABLED = path.join(CONFIG_DIR, 'rules', 'codex_handoff.md.disabled');
 const DASHBOARD_THEME_PATH = path.join(CONFIG_DIR, '.a2a_dashboard_theme');
 const EXT_SYNC_STAMP = path.join(CONFIG_DIR, '.ext_sync_version');
+const EXT_INSTALL_STAMP = path.join(CONFIG_DIR, '.ext_install_path');
 
 // Map normalized project cwd -> { cwd, terminal, iteration, requestId, reviewerCli, handoffMode, activeReview, lastAuditMtime }
 const terminalsByCwd = new Map();
@@ -309,6 +310,11 @@ function resolvePythonExecutable() {
 
 function ensureBundledCliSynced(context) {
   if (!context || !context.extensionPath) return;
+  try {
+    atomicWriteFileSync(EXT_INSTALL_STAMP, `${context.extensionPath}\n`);
+  } catch {
+    // Non-fatal install path stamp error.
+  }
   const bundledDir = path.join(context.extensionPath, 'bundled_cli');
   const bundledToggle = path.join(bundledDir, 'a2a_toggle.py');
   if (!fs.existsSync(bundledToggle)) return;
