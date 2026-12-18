@@ -568,6 +568,9 @@ def _run_single_interactive_pane_iteration(
     handoff_mode: str = "sync_hook",
     resume_last: bool = False,
     persistent: bool = False,
+    existing_proc: Any = None,
+    keep_alive_on_changes: bool = False,
+    _proc_holder: dict[str, Any] | None = None,
 ) -> tuple[int, str | None, str]:
     """Run one interactive Reviewer CLI iteration in the current standalone pane."""
     workflow_dir = project_root / ".workflow"
@@ -590,7 +593,12 @@ def _run_single_interactive_pane_iteration(
         except Exception:  # noqa: BLE001
             pass
 
-    mode_label = "RESUMING SESSION" if resume_last else "NEW SESSION"
+    reused_live = existing_proc is not None and existing_proc.poll() is None
+    mode_label = (
+        "LIVE OPEN SESSION"
+        if reused_live
+        else ("RESUMING SESSION" if resume_last else "NEW SESSION")
+    )
     print("============================================================", flush=True)
     print(f"  {rev_tag} INTERACTIVE REVIEWER (Iteration {iteration} · {mode_label})", flush=True)
     print(f"  Project: {project_root}", flush=True)
@@ -622,15 +630,6 @@ def _run_single_interactive_pane_iteration(
     scoped_done = coordinator.done_path_for(workflow_dir, req_id)
     legacy_done = workflow_dir / ".review_done.json"
 
-    use_resume = bool(resume_last and rev_adapter.supports_session_resume)
-    cmd = rev_adapter.build_interactive_cmd(
-        rev_bin,
-        model=rev_cfg["model"],
-        reasoning_effort=rev_cfg["reasoning_effort"],
-        initial_prompt=short_prompt,
-        resume_last=use_resume,
-        role="reviewer",
-    )
     env = os.environ.copy()
     env["A2A_ACTIVE_ROLE"] = "reviewer"
     env["A2A_REQUEST_ID"] = req_id
@@ -644,12 +643,27 @@ def _run_single_interactive_pane_iteration(
     )
     coordinator.append_log(
         "watcher",
-        f"Launched interactive standalone Reviewer pane for {project_root} "
+        f"{'Reusing live open' if reused_live else 'Launched interactive standalone'} Reviewer pane for {project_root} "
         f"(cli={rev_cfg['cli']}, iteration={iteration}, request_id={req_id}).",
     )
 
     started = time.time()
-    proc = subprocess.Popen(cmd, cwd=str(project_root), env=env)
+    use_resume = False
+    if reused_live:
+        proc = existing_proc
+    else:
+        use_resume = bool(resume_last and rev_adapter.supports_session_resume)
+        cmd = rev_adapter.build_interactive_cmd(
+            rev_bin,
+            model=rev_cfg["model"],
+            reasoning_effort=rev_cfg["reasoning_effort"],
+            initial_prompt=short_prompt,
+            resume_last=use_resume,
+            role="reviewer",
+        )
+        proc = subprocess.Popen(cmd, cwd=str(project_root), env=env)
+    if _proc_holder is not None:
+        _proc_holder["proc"] = proc
     pid_path = workflow_dir / ".active_pid.json"
     coordinator.atomic_write_json(
         pid_path,
@@ -807,13 +821,10 @@ def _run_single_interactive_pane_iteration(
                     )
                     return 0, "approved", rev_cfg["cli"]
 
-                time.sleep(1.0)
-                if proc.poll() is None:
-                    print(
-                        f"\n[{ts()}] Handing audit back to Developer (closing idle TUI; session stays resumable)...",
-                        flush=True,
-                    )
-                    coordinator.kill_process_tree(proc.pid)
+                if not keep_alive_on_changes:
+                    time.sleep(1.0)
+                    if proc.poll() is None:
+                        coordinator.kill_process_tree(proc.pid)
                 print(
                     f"\n[{ts()}] === {rev_tag} REVIEW COMPLETE: {verdict} ({issues} issue(s)) ===",
                     flush=True,
@@ -920,7 +931,11 @@ def _run_single_interactive_pane_iteration(
                                 rev_adapter.display_name,
                             )
                             verdict = summary["verdict"]
-                            coordinator.kill_process_tree(proc.pid)
+                            if not keep_alive_on_changes or verdict in ("approved", "needs_user_input"):
+                                if verdict == "approved":
+                                    (workflow_dir / ".watcher_heartbeat").unlink(missing_ok=True)
+                                if not keep_alive_on_changes or persistent:
+                                    coordinator.kill_process_tree(proc.pid)
                             print(
                                 f"\n[{ts()}] === {rev_tag} REVIEW COMPLETE ({'disk' if disk_fresh else 'screen'} capture): {verdict.upper()} ({summary['issue_count']} issue(s)) ===",
                                 flush=True,
@@ -1086,6 +1101,65 @@ def _run_single_interactive_pane_iteration(
                 pass
 
 
+def _trigger_open_kilo_iteration(
+    project_root: Path,
+    workflow_dir: Path,
+    req_id: str | None,
+    iteration: int,
+    timeout_wait: float | None = None,
+) -> bool:
+    """Deliver Iteration 2+ prompt into an already-open Kilo Code TUI via its A2A plugin."""
+    effective_req_id = req_id or f"kilo-{iteration}-{int(time.time())}"
+    config = coordinator.load_project_config(workflow_dir)
+    coordinator.write_review_task_prompt(
+        project_root, workflow_dir, iteration, config, interactive=True
+    )
+    pending_file = workflow_dir / ".review_pending"
+    if not pending_file.exists():
+        coordinator.atomic_write_json(
+            pending_file,
+            {
+                "request_id": effective_req_id,
+                "iteration": iteration,
+                "reviewer_cli": "kilocode",
+                "handoff_mode": "sync_hook",
+                "timestamp": time.time(),
+            },
+        )
+    short_prompt = (
+        f"Read .workflow/.review_task_prompt.md for Iteration {iteration} — "
+        "audit code against .workflow/requirement.md, generate and run tests ONLY in .workflow/generated_tests/, "
+        "write the validated JSON report to .workflow/audit_report.json, and end with the JSON summary block."
+    )
+    trig_path = workflow_dir / ".kilo_prompt_trigger.json"
+    ack_path = workflow_dir / f".kilo_prompt_ack_{effective_req_id}.json"
+    ack_path.unlink(missing_ok=True)
+    coordinator.atomic_write_json(
+        trig_path,
+        {
+            "request_id": effective_req_id,
+            "iteration": iteration,
+            "prompt": short_prompt,
+            "timestamp": time.time(),
+        },
+    )
+    wait_sec = (
+        timeout_wait
+        if timeout_wait is not None
+        else float(os.environ.get("A2A_KILO_TRIGGER_TIMEOUT", "6.0") or "6.0")
+    )
+    deadline = time.time() + max(0.05, wait_sec)
+    while time.time() < deadline:
+        if ack_path.exists():
+            ack_path.unlink(missing_ok=True)
+            return True
+        if (workflow_dir / ".stop_requested").exists():
+            break
+        time.sleep(0.1)
+    trig_path.unlink(missing_ok=True)
+    return False
+
+
 def run_interactive_pane(
     project_root: Path,
     iteration: int,
@@ -1104,9 +1178,12 @@ def run_interactive_pane(
     curr_mode = handoff_mode
     curr_resume = bool(resume_last)
     prev_rev_cli = ""
+    live_proc: Any = None
+    next_existing_proc: Any = None
 
     try:
         while True:
+            proc_holder: dict[str, Any] = {}
             rc, verdict, used_cli = _run_single_interactive_pane_iteration(
                 project_root,
                 iteration=curr_iter,
@@ -1115,14 +1192,21 @@ def run_interactive_pane(
                 handoff_mode=curr_mode,
                 resume_last=curr_resume,
                 persistent=persistent,
+                existing_proc=next_existing_proc,
+                keep_alive_on_changes=persistent,
+                _proc_holder=proc_holder,
             )
+            next_existing_proc = None
+            live_proc = proc_holder.get("proc")
             prev_rev_cli = used_cli or prev_rev_cli
             if not persistent or rc != 0 or verdict in ("approved", "needs_user_input", None):
+                if live_proc is not None and live_proc.poll() is None and rc != 0:
+                    coordinator.kill_process_tree(live_proc.pid)
                 return rc
 
             print(
-                f"\n[{ts()}] Waiting in this Reviewer pane for Developer fixes "
-                f"(next iteration will resume this same {prev_rev_cli.upper()} session)...",
+                f"\n[{ts()}] {prev_rev_cli.upper()} staying open while Developer fixes issues "
+                f"(ready for Iteration {curr_iter + 1})...",
                 flush=True,
             )
             last_hb = 0.0
@@ -1133,12 +1217,16 @@ def run_interactive_pane(
                     last_hb = now
 
                 if (workflow_dir / ".stop_requested").exists():
+                    if live_proc is not None and live_proc.poll() is None:
+                        coordinator.kill_process_tree(live_proc.pid)
                     return 0
 
                 if dev_session_file.exists():
                     try:
                         ds = json.loads(dev_session_file.read_text(encoding="utf-8-sig"))
                         if isinstance(ds, dict) and ds.get("active") is False:
+                            if live_proc is not None and live_proc.poll() is None:
+                                coordinator.kill_process_tree(live_proc.pid)
                             return 0
                     except (OSError, json.JSONDecodeError):
                         pass
@@ -1157,11 +1245,30 @@ def run_interactive_pane(
                     dev_cli_now = str(settings_now["developer"].get("cli") or "").lower()
                     req_resume = req_data.get("resume")
                     same_cli_as_dev = bool(next_cli and next_cli == dev_cli_now and next_cli == "codex")
-                    curr_resume = (
-                        bool(req_resume)
-                        if req_resume is not None
-                        else bool(next_cli and next_cli == prev_rev_cli and not same_cli_as_dev)
-                    )
+
+                    if (
+                        next_cli == "kilocode"
+                        and prev_rev_cli == "kilocode"
+                        and live_proc is not None
+                        and live_proc.poll() is None
+                        and _trigger_open_kilo_iteration(project_root, workflow_dir, curr_req_id, curr_iter)
+                    ):
+                        next_existing_proc = live_proc
+                        curr_resume = False
+                        break
+
+                    if live_proc is not None and live_proc.poll() is None:
+                        coordinator.kill_process_tree(live_proc.pid)
+                        live_proc = None
+                    if next_cli == "kilocode":
+                        # Kilo CLI ignores --prompt when --continue is passed; launch fresh if not triggered in-process.
+                        curr_resume = False
+                    else:
+                        curr_resume = (
+                            bool(req_resume)
+                            if req_resume is not None
+                            else bool(next_cli and next_cli == prev_rev_cli and not same_cli_as_dev)
+                        )
                     break
 
                 time.sleep(0.4)

@@ -422,6 +422,8 @@ class HooksAndIpcTests(unittest.TestCase):
             self.assertIn("client.session.messages", k_txt)
             self.assertIn("experimental.chat.system.transform", k_txt)
             self.assertIn("isKiloActiveDeveloper", k_txt)
+            self.assertIn(".kilo_prompt_trigger.json", k_txt)
+            self.assertIn("ensureTriggerPoller", k_txt)
             # a2aInFlight must reset before client.session.prompt so Iter 2+ session.idle is not dropped.
             self.assertLess(k_txt.index("a2aInFlight = false;"), k_txt.index("client.session.prompt("))
 
@@ -1571,7 +1573,40 @@ class HooksAndIpcTests(unittest.TestCase):
             p.poll.return_value = None
             return p
 
+        def _fake_trigger_in_open_kilo(project_root, wf_dir, req_id, iteration, timeout_wait=None):
+            coordinator.write_done_signal(
+                wf_dir,
+                {"status": "ok", "verdict": "approved", "issue_count": 0, "warning_count": 0, "repeated_count": 0, "request_id": req_id},
+                request_id=req_id,
+            )
+            return True
+
         with (
+            mock.patch.object(
+                coordinator,
+                "resolve_role_runtime",
+                return_value=(fake_adapter, "kilo.cmd", {"cli": "kilocode", "model": "", "reasoning_effort": ""}),
+            ),
+            mock.patch.object(
+                coordinator,
+                "load_a2a_settings",
+                return_value={"reviewer": {"cli": "kilocode"}, "developer": {"cli": "codex"}},
+            ),
+            mock.patch.object(codex_watcher.subprocess, "Popen", side_effect=_fake_popen),
+            mock.patch.object(codex_watcher, "_trigger_open_kilo_iteration", side_effect=_fake_trigger_in_open_kilo) as trig_mock,
+            mock.patch.object(coordinator, "kill_process_tree"),
+        ):
+            rc = codex_watcher.run_interactive_pane(
+                self.root, iteration=1, timeout=30, request_id="kilo-iter-1", persistent=True
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen_resume, [False])
+        trig_mock.assert_called_once()
+
+        # Fallback if open-session trigger times out: relaunches fresh (resume=False), never broken --continue --prompt.
+        seen_resume.clear()
+        with (
+            mock.patch.dict(os.environ, {"A2A_KILO_TRIGGER_TIMEOUT": "0.05"}, clear=False),
             mock.patch.object(
                 coordinator,
                 "resolve_role_runtime",
@@ -1585,11 +1620,11 @@ class HooksAndIpcTests(unittest.TestCase):
             mock.patch.object(codex_watcher.subprocess, "Popen", side_effect=_fake_popen),
             mock.patch.object(coordinator, "kill_process_tree"),
         ):
-            rc = codex_watcher.run_interactive_pane(
+            rc_fb = codex_watcher.run_interactive_pane(
                 self.root, iteration=1, timeout=30, request_id="kilo-iter-1", persistent=True
             )
-        self.assertEqual(rc, 0)
-        self.assertEqual(seen_resume, [False, True])
+        self.assertEqual(rc_fb, 0)
+        self.assertEqual(seen_resume, [False, False])
 
     def test_delegate_to_watcher_writes_review_pending_for_iter2_hooks(self) -> None:
         (self.root / "app.py").write_text("print('v2')\n", encoding="utf-8")

@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.9"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.10"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,7 +141,7 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.9"
+    return "0.2.10"
 
 
 def _emit_json(payload: Any) -> None:
@@ -925,12 +925,16 @@ import os from "node:os";
 import path from "node:path";
 
 let a2aInFlight = false;
+let activeReviewerSessionID = "";
+let triggerPoller = null;
 const retriedSessions = new Set();
+const handledTriggerIds = new Set();
 const STRICT_DEV_RULE = {strict_rule_js};
 const A2A_CFG_DIR = path.join(os.homedir(), ".gemini", "config");
 
 function isKiloActiveDeveloper(workDir) {{
   try {{
+    if ((process.env.A2A_ACTIVE_ROLE || "").toLowerCase() === "reviewer") return false;
     if (fs.existsSync(path.join(A2A_CFG_DIR, "a2a_disabled"))) return false;
     if (workDir && fs.existsSync(path.join(workDir, ".workflow", ".a2a_disabled"))) return false;
     if (workDir && fs.existsSync(path.join(workDir, ".workflow", ".review_pending"))) return false;
@@ -941,6 +945,54 @@ function isKiloActiveDeveloper(workDir) {{
   }} catch {{
     return false;
   }}
+}}
+
+function isKiloReviewerContext(workDir) {{
+  try {{
+    if ((process.env.A2A_ACTIVE_ROLE || "").toLowerCase() === "reviewer") return true;
+    if (!workDir) return false;
+    const pendingPath = path.join(workDir, ".workflow", ".review_pending");
+    if (fs.existsSync(pendingPath)) {{
+      const p = JSON.parse(fs.readFileSync(pendingPath, "utf8").replace(/^\\uFEFF/, ""));
+      if (String(p?.reviewer_cli || "").toLowerCase() === "kilocode") return true;
+    }}
+    const cfgPath = path.join(A2A_CFG_DIR, "a2a_config.json");
+    if (fs.existsSync(cfgPath) && fs.existsSync(path.join(workDir, ".workflow", ".active_pid.json"))) {{
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\\uFEFF/, ""));
+      if (String(cfg?.reviewer?.cli || "").toLowerCase() === "kilocode") return true;
+    }}
+  }} catch {{}}
+  return false;
+}}
+
+function ensureTriggerPoller(client, workDir) {{
+  if (triggerPoller || !workDir) return;
+  triggerPoller = setInterval(async () => {{
+    try {{
+      const wfDir = path.join(workDir, ".workflow");
+      if (fs.existsSync(path.join(wfDir, ".stop_requested")) || fs.existsSync(path.join(wfDir, ".final_approved"))) {{
+        clearInterval(triggerPoller);
+        triggerPoller = null;
+        return;
+      }}
+      const trigPath = path.join(wfDir, ".kilo_prompt_trigger.json");
+      if (!fs.existsSync(trigPath) || !activeReviewerSessionID) return;
+      const trig = JSON.parse(fs.readFileSync(trigPath, "utf8").replace(/^\\uFEFF/, ""));
+      const reqId = String(trig?.request_id || "").trim();
+      const promptText = String(trig?.prompt || "").trim();
+      if (!reqId || !promptText || handledTriggerIds.has(reqId)) return;
+      handledTriggerIds.add(reqId);
+      try {{ fs.unlinkSync(trigPath); }} catch {{}}
+      const ackPath = path.join(wfDir, `.kilo_prompt_ack_${{reqId}}.json`);
+      fs.writeFileSync(ackPath, JSON.stringify({{ request_id: reqId, session_id: activeReviewerSessionID, timestamp: Date.now() / 1000 }}), "utf8");
+      retriedSessions.delete(activeReviewerSessionID);
+      await client.session.prompt({{
+        path: {{ id: activeReviewerSessionID }},
+        body: {{ parts: [{{ type: "text", text: promptText }}] }},
+      }});
+    }} catch {{}}
+  }}, 500);
+  if (typeof triggerPoller.unref === "function") triggerPoller.unref();
 }}
 
 async function extractLastAssistantText(client, sessionID) {{
@@ -1026,10 +1078,15 @@ export const A2AReviewPlugin = async ({{ client, directory }}) => ({{
     }}
   }},
   event: async ({{ event }}) => {{
-    if (event.type !== "session.idle" || a2aInFlight) return;
-    const sessionID = event.properties?.sessionID;
-    if (!sessionID) return;
     const effectiveCwd = directory || process.cwd();
+    const sid = event?.properties?.sessionID;
+    if (sid && isKiloReviewerContext(effectiveCwd)) {{
+      activeReviewerSessionID = sid;
+      ensureTriggerPoller(client, effectiveCwd);
+    }}
+    if (event.type !== "session.idle" || a2aInFlight) return;
+    const sessionID = sid;
+    if (!sessionID) return;
     a2aInFlight = true;
     let promptToSend = "";
     try {{
@@ -3353,7 +3410,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.9")
+            version = pkg.get("version", "0.2.10")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass
