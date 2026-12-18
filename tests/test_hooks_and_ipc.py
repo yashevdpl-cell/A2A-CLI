@@ -1634,6 +1634,57 @@ class HooksAndIpcTests(unittest.TestCase):
         self.assertIsNotNone(reason)
         self.assertIn("APPROVED", reason)
 
+        # File deletion after approval must trigger a fresh review even if remaining mtimes are older.
+        (self.wf / ".last_reviewed_snapshot.json").write_text(
+            json.dumps({"app.py": "abc", "deleted.py": "def"}),
+            encoding="utf-8",
+        )
+        reason_after_delete = codex_stop_review._skip_reason_for_unchanged_code(
+            self.root, self.wf, is_iter_1=True
+        )
+        self.assertIsNone(reason_after_delete)
+
+    def test_watcher_kills_proc_and_exits_cleanly_on_approved(self) -> None:
+        import codex_watcher
+
+        fake_adapter = mock.MagicMock()
+        fake_adapter.display_name = "Codex"
+        fake_adapter.supports_session_resume = True
+        fake_adapter.build_interactive_cmd.return_value = ["codex", "fake"]
+        fake_proc = mock.MagicMock(pid=91234)
+        fake_proc.poll.return_value = None
+
+        def _fake_popen(cmd, **kwargs):
+            req_id = kwargs.get("env", {}).get("A2A_REQUEST_ID", "")
+            coordinator.write_done_signal(
+                self.wf,
+                {"status": "ok", "verdict": "approved", "issue_count": 0, "request_id": req_id},
+                request_id=req_id,
+            )
+            return fake_proc
+
+        with (
+            mock.patch.object(
+                coordinator,
+                "resolve_role_runtime",
+                return_value=(fake_adapter, "codex.exe", {"cli": "codex", "model": "", "reasoning_effort": ""}),
+            ),
+            mock.patch.object(
+                coordinator,
+                "load_a2a_settings",
+                return_value={"reviewer": {"cli": "codex"}, "developer": {"cli": "agy"}},
+            ),
+            mock.patch.object(codex_watcher.subprocess, "Popen", side_effect=_fake_popen),
+            mock.patch.object(coordinator, "kill_process_tree") as kill_mock,
+            mock.patch.object(codex_watcher.time, "sleep"),
+        ):
+            rc = codex_watcher.run_interactive_pane(
+                self.root, iteration=2, timeout=30, request_id="app-clean-exit", persistent=True
+            )
+        self.assertEqual(rc, 0)
+        kill_mock.assert_called_with(91234)
+        self.assertFalse((self.wf / ".watcher_heartbeat").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

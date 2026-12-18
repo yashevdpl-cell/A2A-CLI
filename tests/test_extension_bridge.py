@@ -187,12 +187,12 @@ class ExtensionBridgeAndThemesTests(unittest.TestCase):
                 dirs = a2a_toggle._ide_extension_dirs(REPO_ROOT)
                 pairs = a2a_toggle.sync_pairs(REPO_ROOT)
             dir_strs = {str(d) for d in dirs}
-            self.assertIn(str(home / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.3"), dir_strs)
-            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.3"), dir_strs)
-            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.3"), dir_strs)
+            self.assertIn(str(home / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.4"), dir_strs)
+            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.4"), dir_strs)
+            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.4"), dir_strs)
             dst_strs = {str(dst) for _, dst in pairs}
-            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.3" / "extension.js"), dst_strs)
-            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.3" / "extension.js"), dst_strs)
+            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.4" / "extension.js"), dst_strs)
+            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.4" / "extension.js"), dst_strs)
 
     def test_extension_exposes_unified_stop_workflow(self) -> None:
         ext_js = (REPO_ROOT / "vscode_extension" / "extension.js").read_text(encoding="utf-8")
@@ -200,6 +200,13 @@ class ExtensionBridgeAndThemesTests(unittest.TestCase):
         self.assertIn("msg.type === 'stopWorkflow'", ext_js)
         self.assertIn("a2aBridge.stopWorkflow", ext_js)
         self.assertIn("['stop', '--workdir', targetCwd]", ext_js)
+
+    def test_extension_never_injects_watcher_cmd_into_stale_tab(self) -> None:
+        ext_js = (REPO_ROOT / "vscode_extension" / "extension.js").read_text(encoding="utf-8")
+        self.assertIn("if (useWatcherPane) {", ext_js)
+        # Reusing a stale tab when watcher heartbeat is dead must not sendText(watcherCmd) into it.
+        stale_block = ext_js.split("if (hasLiveTab && !req.mock) {", 1)[1].split("if (prevEntry) {", 1)[0]
+        self.assertNotIn("sendText(watcherCmd", stale_block)
 
 
 if __name__ == "__main__":

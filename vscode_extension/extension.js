@@ -1023,7 +1023,7 @@ function buildInteractiveReviewerLaunch(revCli, revCfg, shortPrompt, resumeLast 
   const effort = revCfg.reasoning_effort || '';
 
   if (revCli === 'agy') {
-    if (resumeLast) parts.push('--resume');
+    if (resumeLast) parts.push('--continue');
     parts.push('--mode', 'auto');
     if (model) parts.push('--model', psQuote(model));
     if (effort) parts.push('--effort', psQuote(effort));
@@ -1073,6 +1073,7 @@ function buildInteractiveReviewerLaunch(revCli, revCfg, shortPrompt, resumeLast 
     return kParts.join(' ');
   }
   if (revCli === 'claude') {
+    parts.push('--dangerously-skip-permissions');
     if (model) parts.push('--model', psQuote(model));
     if (effort) parts.push('--effort', psQuote(effort));
     if (resumeLast) parts.push('--continue');
@@ -1195,11 +1196,20 @@ function runCodexInTab(req) {
   }
 
   if (hasLiveTab && !req.mock) {
-    const wfCfg = readJsonSafe(path.join(workflowDir, 'config.json')) || {};
-    const cfgTimeoutSec = Number(wfCfg.timeout) || 600;
-    const reuseDirectRepl = !useWatcherPane && prevEntry.reviewerCli === revCli;
-    if (useWatcherPane || reuseDirectRepl) {
-      const prevStartedAt = prevEntry.startedAt || 0;
+    const prevStartedAt = prevEntry.startedAt || 0;
+    if (useWatcherPane) {
+      // Only guard against duplicate bridge requests while the initial watcher is still booting.
+      if (prevEntry.activeReview && prevStartedAt && Date.now() - prevStartedAt < 15000) {
+        logLine(
+          `Watcher pane already starting in ${cwd}; skipping duplicate launch (Iteration ${iteration}, request_id=${requestId}).`
+        );
+        return;
+      }
+      // Do not send shell commands into an existing tab whose watcher heartbeat is stale/dead;
+      // fall through to dispose it cleanly and spawn a fresh split pane at a clean shell prompt.
+    } else if (prevEntry.reviewerCli === revCli) {
+      const wfCfg = readJsonSafe(path.join(workflowDir, 'config.json')) || {};
+      const cfgTimeoutSec = Number(wfCfg.timeout) || 600;
       prevEntry.iteration = iteration;
       prevEntry.requestId = requestId;
       prevEntry.reviewerCli = revCli;
@@ -1211,26 +1221,12 @@ function runCodexInTab(req) {
       prevEntry.terminal.show(true);
       updateStatusBar();
       pushDashboardState();
-      if (useWatcherPane) {
-        if (prevStartedAt && Date.now() - prevStartedAt < 15000) {
-          logLine(
-            `Watcher pane already starting in ${cwd}; skipping duplicate launch (Iteration ${iteration}, request_id=${requestId}).`
-          );
-          return;
-        }
-        logLine(
-          `Reusing Reviewer pane for ${revCli} in ${cwd} (Iteration ${iteration}, resume=${resumeLast}, request_id=${requestId}).`
-        );
-        const watcherCmd = buildWatcherPaneCommand(cwd, iteration, requestId, handoffMode, resumeLast);
-        prevEntry.terminal.sendText(watcherCmd, true);
-      } else {
-        logLine(
-          `Reusing ${revCli} Reviewer terminal in ${cwd} (Iteration ${iteration}, request_id=${requestId}).`
-        );
-        setTimeout(() => {
-          sendPromptToTerminal(prevEntry.terminal, shortPrompt);
-        }, 350);
-      }
+      logLine(
+        `Reusing ${revCli} Reviewer terminal in ${cwd} (Iteration ${iteration}, request_id=${requestId}).`
+      );
+      setTimeout(() => {
+        sendPromptToTerminal(prevEntry.terminal, shortPrompt);
+      }, 350);
       return;
     }
   }

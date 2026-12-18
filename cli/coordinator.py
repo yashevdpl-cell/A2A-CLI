@@ -2380,6 +2380,17 @@ def is_approved_audit_current(project_root: Path, workflow_dir: Path) -> bool:
                     return False
             except OSError:
                 continue
+        for snap_path in (workflow_dir / ".final_approved", workflow_dir / ".last_reviewed_snapshot.json"):
+            if not snap_path.exists():
+                continue
+            try:
+                loaded = json.loads(snap_path.read_text(encoding="utf-8-sig"))
+                saved_snap = loaded.get("snapshot") if snap_path.name == ".final_approved" and isinstance(loaded, dict) else loaded
+                if isinstance(saved_snap, dict) and saved_snap:
+                    if compute_file_snapshot(project_root) != saved_snap:
+                        return False
+            except (OSError, json.JSONDecodeError):
+                continue
         return True
     except OSError:
         return False

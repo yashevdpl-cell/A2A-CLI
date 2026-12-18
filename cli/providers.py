@@ -687,7 +687,9 @@ class ClaudeCodeAdapter(CLIAdapter):
         role: str = "developer",
     ) -> list[str]:
         cmd = [executable]
-        if role != "reviewer":
+        if role == "reviewer":
+            cmd.append("--dangerously-skip-permissions")
+        else:
             cmd.extend(["--append-system-prompt", STRICT_DEVELOPER_INSTRUCTIONS])
         if model:
             cmd.extend(["--model", model])
@@ -706,7 +708,7 @@ class ClaudeCodeAdapter(CLIAdapter):
         model: str = "",
         reasoning_effort: str = "",
     ) -> list[str]:
-        cmd = [executable, "-p", prompt, "--output-format", "json"]
+        cmd = [executable, "-p", prompt, "--dangerously-skip-permissions", "--output-format", "json"]
         if model:
             cmd.extend(["--model", model])
         if reasoning_effort:
@@ -727,7 +729,7 @@ class ClaudeCodeAdapter(CLIAdapter):
             full_prompt = (
                 f"{prompt} Write the validated JSON audit report strictly to '{audit_json_rel}'."
             )
-        cmd = [executable, "-p", full_prompt, "--output-format", "json"]
+        cmd = [executable, "-p", full_prompt, "--dangerously-skip-permissions", "--output-format", "json"]
         if model:
             cmd.extend(["--model", model])
         if reasoning_effort:

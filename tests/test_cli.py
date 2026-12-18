@@ -704,6 +704,41 @@ class CliTests(unittest.TestCase):
             rc = a2a_toggle.handle_dev(None, None, self.proj, 0, 300)
         self.assertEqual(rc, 0)
 
+    def test_fresh_hooks_created_for_agy_codex_claude_and_models_allowed_when_off(self) -> None:
+        self.hooks_json.unlink(missing_ok=True)
+        a2a_toggle.sync_developer_hooks(
+            {"developer": {"cli": "agy"}, "reviewer": {"cli": "codex"}},
+            enabled=True,
+        )
+        self.assertTrue(self.hooks_json.exists())
+        agy_data = json.loads(self.hooks_json.read_text(encoding="utf-8"))
+        self.assertTrue(agy_data["codex-auto-review"]["enabled"])
+        self.assertGreaterEqual(agy_data["codex-auto-review"]["Stop"][0]["timeout"], 900)
+
+        self.assertTrue(a2a_toggle.CODEX_HOOKS_JSON.exists())
+        codex_data = json.loads(a2a_toggle.CODEX_HOOKS_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(codex_data["hooks"]["Stop"][0]["hooks"][0]["timeout"], 900)
+        self.assertEqual(codex_data["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"], 15)
+
+        a2a_toggle.sync_developer_hooks(
+            {"developer": {"cli": "claude"}, "reviewer": {"cli": "agy"}},
+            enabled=True,
+        )
+        claude_data = json.loads(a2a_toggle.CLAUDE_SETTINGS_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(claude_data["hooks"]["Stop"][0]["hooks"][0]["timeout"], 900)
+
+        self._run_cli("off", "--json")
+        rc_m, out_m, err_m = self._run_cli("models", "--json")
+        self.assertEqual(rc_m, 0, msg=err_m)
+        data_m = json.loads(out_m)
+        self.assertTrue(any(p.get("id") == "agy" and p.get("installed") for p in data_m["providers"]))
+
+        rc_txt, out_txt, err_txt = self._run_cli("models")
+        self.assertEqual(rc_txt, 0, msg=err_txt)
+        self.assertIn("Agy", out_txt)
+        self.assertNotIn("Claude Code", out_txt)
+        self.assertNotIn("Gemini CLI", out_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

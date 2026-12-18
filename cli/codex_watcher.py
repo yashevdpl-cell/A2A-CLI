@@ -491,6 +491,7 @@ def _run_single_interactive_pane_iteration(
     request_id: str | None = None,
     handoff_mode: str = "sync_hook",
     resume_last: bool = False,
+    persistent: bool = False,
 ) -> tuple[int, str | None, str]:
     """Run one interactive Reviewer CLI iteration in the current standalone pane."""
     workflow_dir = project_root / ".workflow"
@@ -540,6 +541,8 @@ def _run_single_interactive_pane_iteration(
 
     audit_path = workflow_dir / "audit_report.json"
     audit_mtime_before = audit_path.stat().st_mtime if audit_path.exists() else 0.0
+    audit_md_path = workflow_dir / "audit.md"
+    audit_md_mtime_before = audit_md_path.stat().st_mtime if audit_md_path.exists() else 0.0
     scoped_done = coordinator.done_path_for(workflow_dir, req_id)
     legacy_done = workflow_dir / ".review_done.json"
 
@@ -613,6 +616,33 @@ def _run_single_interactive_pane_iteration(
                 "issue_count": len(issues_list) if isinstance(issues_list, list) else 0,
                 "request_id": req_id,
             }
+        # If approved_ack already cleaned session_state.json, match .final_approved or fresh audit.md.
+        final_ack = workflow_dir / ".final_approved"
+        if final_ack.exists():
+            try:
+                ack_obj = json.loads(final_ack.read_text(encoding="utf-8-sig"))
+                if isinstance(ack_obj, dict) and ack_obj.get("request_id") == req_id:
+                    return {
+                        "status": "ok",
+                        "verdict": "approved",
+                        "issue_count": 0,
+                        "request_id": req_id,
+                    }
+            except (OSError, json.JSONDecodeError):
+                pass
+        if (
+            not (workflow_dir / ".review_pending").exists()
+            and audit_md_path.exists()
+            and audit_md_path.stat().st_mtime > audit_md_mtime_before
+        ):
+            parsed_md = coordinator.parse_audit_markdown_summary(audit_md_path)
+            if parsed_md and parsed_md.get("verdict") == "approved":
+                return {
+                    "status": "ok",
+                    "verdict": "approved",
+                    "issue_count": 0,
+                    "request_id": req_id,
+                }
         # If Developer already finished fixes and queued the next iteration's .review_request.json,
         # exit this iteration cleanly so persistent loop advances immediately.
         req_sig = workflow_dir / ".review_request.json"
@@ -684,9 +714,12 @@ def _run_single_interactive_pane_iteration(
                 verdict = verdict_raw.upper() or str(done_data.get("status") or "done").upper()
                 issues = done_data.get("issue_count", 0)
                 if verdict_raw == "approved":
-                    # Loop is complete: keep Reviewer CLI open so user sees APPROVED output cleanly.
                     (workflow_dir / ".watcher_heartbeat").unlink(missing_ok=True)
-                    if type(proc).__name__ == "Popen":
+                    if persistent:
+                        time.sleep(1.0)
+                        if proc.poll() is None:
+                            coordinator.kill_process_tree(proc.pid)
+                    elif type(proc).__name__ == "Popen":
                         while proc.poll() is None:
                             if (workflow_dir / ".stop_requested").exists():
                                 coordinator.kill_process_tree(proc.pid)
@@ -1073,6 +1106,7 @@ def run_interactive_pane(
                 request_id=curr_req_id,
                 handoff_mode=curr_mode,
                 resume_last=curr_resume,
+                persistent=persistent,
             )
             prev_rev_cli = used_cli or prev_rev_cli
             if not persistent or rc != 0 or verdict in ("approved", "needs_user_input", None):

@@ -2,7 +2,7 @@
   "name": "a2a-multi-cli",
   "displayName": "A2A Multi-CLI Studio",
   "description": "Multi-CLI Developer + Reviewer split-terminal workflow, Webview dashboard, and live model/auth bridge for VS Code.",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publisher": "a2a-orchestrator",
   "license": "MIT",
   "repository": {

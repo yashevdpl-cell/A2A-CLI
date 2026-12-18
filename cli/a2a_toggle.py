@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.3"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.4"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,7 +141,7 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.3"
+    return "0.2.4"
 
 
 def _emit_json(payload: Any) -> None:
@@ -149,11 +149,42 @@ def _emit_json(payload: Any) -> None:
 
 
 def set_hook_enabled(enabled: bool) -> None:
-    if not HOOKS_JSON.exists():
+    data: dict[str, Any] = {}
+    if HOOKS_JSON.exists():
+        try:
+            raw = json.loads(HOOKS_JSON.read_text(encoding="utf-8-sig"))
+            if isinstance(raw, dict):
+                data = raw
+        except (OSError, json.JSONDecodeError):
+            data = {}
+    elif not enabled:
         return
-    data = json.loads(HOOKS_JSON.read_text(encoding="utf-8-sig"))
-    if "codex-auto-review" in data:
-        data["codex-auto-review"]["enabled"] = enabled
+
+    entry = data.get("codex-auto-review")
+    if not isinstance(entry, dict):
+        entry = {}
+    entry["enabled"] = enabled
+    if enabled:
+        py_exe = sys.executable or "python"
+        hook_script = _resolve_stop_hook_script()
+        stop_list = entry.get("Stop")
+        if not isinstance(stop_list, list) or not stop_list:
+            stop_list = [
+                {
+                    "type": "command",
+                    "command": f'"{py_exe}" -B "{hook_script}"',
+                    "timeout": 900,
+                }
+            ]
+        else:
+            for item in stop_list:
+                if isinstance(item, dict) and "codex_stop_review.py" in str(item.get("command", "")):
+                    if int(item.get("timeout", 0) or 0) < 900:
+                        item["timeout"] = 900
+                    if "./hooks/" in str(item.get("command", "")):
+                        item["command"] = f'"{py_exe}" -B "{hook_script}"'
+        entry["Stop"] = stop_list
+    data["codex-auto-review"] = entry
     coordinator.atomic_write_json(HOOKS_JSON, data, indent=2)
 
 
@@ -602,7 +633,8 @@ def _sync_claude_stop_hook(active: bool) -> None:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": f'"{py_exe}" "{hook_script}" --protocol claude --caller-cli claude',
+                        "command": f'"{py_exe}" -B "{hook_script}" --protocol claude --caller-cli claude',
+                        "timeout": 900,
                     }
                 ],
             }
@@ -614,6 +646,7 @@ def _sync_claude_stop_hook(active: bool) -> None:
                     {
                         "type": "command",
                         "command": f'"{py_exe}" -B "{hook_script}" --protocol claude --caller-cli claude --hook-event UserPromptSubmit',
+                        "timeout": 15,
                     }
                 ],
             }
@@ -995,6 +1028,7 @@ def sync_developer_hooks(settings: dict[str, Any], enabled: bool) -> None:
             if RULE_DISABLED.exists():
                 RULE_DISABLED.unlink()
             RULE_ACTIVE.rename(RULE_DISABLED)
+    _sync_codex_stop_hook("codex" in active_clis)
     _sync_claude_stop_hook("claude" in active_clis)
     _sync_copilot_stop_hook("copilot" in active_clis)
     _sync_minimax_stop_hook("minimax" in active_clis)
@@ -3256,7 +3290,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.3")
+            version = pkg.get("version", "0.2.4")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass
@@ -3384,57 +3418,126 @@ def _shim_contents(script_path: Path) -> str:
 
 
 def write_cmd_shims() -> list[Path]:
-    """Ensure ~/.local/bin/a2a.cmd and codex-watch.cmd point to synced hooks."""
+    """Ensure ~/.local/bin/a2a and codex-watch shims point to synced hooks on Windows and POSIX."""
     written: list[Path] = []
-    if os.name != "nt":
-        return written
     LOCAL_BIN_DIR.mkdir(parents=True, exist_ok=True)
-    shims = (
-        (LOCAL_BIN_DIR / "a2a.cmd", HOOKS_DIR / "a2a_toggle.py"),
-        (LOCAL_BIN_DIR / "codex-watch.cmd", HOOKS_DIR / "codex_watcher.py"),
+    if os.name == "nt":
+        shims = (
+            (LOCAL_BIN_DIR / "a2a.cmd", HOOKS_DIR / "a2a_toggle.py"),
+            (LOCAL_BIN_DIR / "codex-watch.cmd", HOOKS_DIR / "codex_watcher.py"),
+        )
+        for shim_path, target_script in shims:
+            coordinator.atomic_write_text(shim_path, _shim_contents(target_script))
+            written.append(shim_path)
+        return written
+
+    py_exe = sys.executable or "python3"
+    posix_shims = (
+        (LOCAL_BIN_DIR / "a2a", HOOKS_DIR / "a2a_toggle.py"),
+        (LOCAL_BIN_DIR / "codex-watch", HOOKS_DIR / "codex_watcher.py"),
     )
-    for shim_path, target_script in shims:
-        coordinator.atomic_write_text(shim_path, _shim_contents(target_script))
+    for shim_path, target_script in posix_shims:
+        body = f'#!/usr/bin/env sh\nexec "{py_exe}" -B "{target_script}" "$@"\n'
+        coordinator.atomic_write_text(shim_path, body)
+        try:
+            shim_path.chmod(0o755)
+        except OSError:
+            pass
         written.append(shim_path)
     return written
 
 
+def _sync_codex_stop_hook(active: bool) -> None:
+    """Register or remove A2A Stop & UserPromptSubmit hooks in ~/.codex/hooks.json."""
+    if not CODEX_HOOKS_JSON.exists() and not active:
+        return
+    data: dict[str, Any] = {}
+    if CODEX_HOOKS_JSON.exists():
+        try:
+            raw = json.loads(CODEX_HOOKS_JSON.read_text(encoding="utf-8-sig"))
+            if isinstance(raw, dict):
+                data = raw
+        except (OSError, json.JSONDecodeError):
+            if not active:
+                return
+            data = {}
+
+    hooks_obj = data.setdefault("hooks", {})
+    if not isinstance(hooks_obj, dict):
+        if not active:
+            return
+        hooks_obj = {}
+        data["hooks"] = hooks_obj
+
+    def _strip_codex(ev_name: str) -> list[Any]:
+        raw_list = hooks_obj.get(ev_name)
+        if not isinstance(raw_list, list):
+            return []
+        kept: list[Any] = []
+        for entry in raw_list:
+            if isinstance(entry, dict) and any(
+                isinstance(h, dict)
+                and (
+                    "codex_turn_done.py" in str(h.get("command", ""))
+                    or "codex_stop_review.py" in str(h.get("command", ""))
+                )
+                for h in (entry.get("hooks") or [])
+            ):
+                continue
+            kept.append(entry)
+        return kept
+
+    stop_list = _strip_codex("Stop")
+    pre_list = _strip_codex("UserPromptSubmit")
+
+    if active:
+        py_exe = sys.executable or "python"
+        turn_done_script = CODEX_HOOKS_DIR / "codex_turn_done.py"
+        hook_script = _resolve_stop_hook_script()
+        stop_list.append(
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": f'"{py_exe}" -B "{turn_done_script}"',
+                        "timeout": 900,
+                    }
+                ]
+            }
+        )
+        pre_list.append(
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": f'"{py_exe}" -B "{hook_script}" --protocol codex --caller-cli codex --hook-event UserPromptSubmit',
+                        "timeout": 15,
+                    }
+                ]
+            }
+        )
+
+    for ev_name, ev_list in (("Stop", stop_list), ("UserPromptSubmit", pre_list)):
+        if ev_list:
+            hooks_obj[ev_name] = ev_list
+        else:
+            hooks_obj.pop(ev_name, None)
+    if not hooks_obj:
+        data.pop("hooks", None)
+    try:
+        coordinator.atomic_write_json(CODEX_HOOKS_JSON, data, indent=2)
+    except OSError:
+        pass
+
+
 def _ensure_codex_hook_timeout() -> None:
     """Ensure ~/.codex/hooks.json Stop timeout >= 900s and register UserPromptSubmit for live state sync."""
-    if not CODEX_HOOKS_JSON.exists():
-        return
-    try:
-        data = json.loads(CODEX_HOOKS_JSON.read_text(encoding="utf-8-sig"))
-        hooks_obj = data.setdefault("hooks", {})
-        stop_list = hooks_obj.get("Stop") or []
-        changed = False
-        for entry in stop_list:
-            for h in (entry.get("hooks") or []) if isinstance(entry, dict) else []:
-                if isinstance(h, dict) and "codex_turn_done.py" in str(h.get("command", "")):
-                    if int(h.get("timeout", 0) or 0) < 900:
-                        h["timeout"] = 900
-                        changed = True
-        hook_script = _resolve_stop_hook_script()
-        pre_cmd = f'python -B "{hook_script}" --protocol codex --caller-cli codex --hook-event UserPromptSubmit'
-        pre_list = [
-            entry
-            for entry in (hooks_obj.get("UserPromptSubmit") or [])
-            if not (
-                isinstance(entry, dict)
-                and any(
-                    isinstance(h, dict) and "codex_stop_review.py" in str(h.get("command", ""))
-                    for h in (entry.get("hooks") or [])
-                )
-            )
-        ]
-        pre_entry = {"hooks": [{"type": "command", "command": pre_cmd, "timeout": 15}]}
-        if hooks_obj.get("UserPromptSubmit") != [*pre_list, pre_entry]:
-            hooks_obj["UserPromptSubmit"] = [*pre_list, pre_entry]
-            changed = True
-        if changed:
-            coordinator.atomic_write_json(CODEX_HOOKS_JSON, data, indent=2)
-    except (OSError, ValueError, json.JSONDecodeError):
-        pass
+    cfg = coordinator.load_a2a_settings()
+    active_clis = {
+        str((cfg.get("developer") or {}).get("cli") or "").lower(),
+        str((cfg.get("reviewer") or {}).get("cli") or "").lower(),
+    }
+    _sync_codex_stop_hook(not DISABLED_FLAG.exists() and "codex" in active_clis)
 
 
 def _default_source_dir() -> Path:
@@ -3525,7 +3628,6 @@ def handle_sync(source_dir: Path) -> int:
     for shim in write_cmd_shims():
         print(f"[SYNC] {shim.name} -> {shim}")
         copied += 1
-    _ensure_codex_hook_timeout()
     active_settings = _auto_configure_initial_settings()
     sync_developer_hooks(active_settings, enabled=not DISABLED_FLAG.exists())
     coordinator.append_log("cli", f"Synced {copied} file(s) from {source_dir}.")
@@ -3947,7 +4049,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     _off_allowed = frozenset(
-        {"on", "off", "status", "help", "doctor", "sync", "test", "theme", "clean", "reset"}
+        {"on", "off", "status", "models", "help", "doctor", "sync", "test", "theme", "clean", "reset"}
     )
     if DISABLED_FLAG.exists() and args.cmd not in _off_allowed:
         if getattr(args, "json", False):
