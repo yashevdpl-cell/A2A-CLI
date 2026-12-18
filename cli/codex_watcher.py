@@ -455,7 +455,6 @@ _BUSY_CONSOLE_TOKENS = (
     "auditing",
     "testing",
     "streaming",
-    "kilo",
     "esc to cancel",
     "ctrl+c interrupt",
     "ctrl+c to interrupt",
@@ -482,6 +481,83 @@ def _workflow_activity_stamp(workflow_dir: Path) -> tuple[float, int]:
     except OSError:
         pass
     return latest, count
+
+
+def _complete_watcher_audit(
+    project_root: Path,
+    workflow_dir: Path,
+    audit: dict,
+    iteration: int,
+    started: float,
+    source: str,
+    pre_snapshot: dict[str, str],
+    req_id: str,
+    rev_label: str,
+) -> dict:
+    """Finalize audit, transition session_state, write feedback prompt if needed, and signal done."""
+    summary = coordinator.finalize_audit_outputs(
+        project_root=project_root,
+        workflow_dir=workflow_dir,
+        audit=audit,
+        iteration=iteration,
+        duration_sec=max(0.0, time.time() - started),
+        source=source,
+        mock=False,
+        pre_review_snapshot=pre_snapshot,
+        request_id=req_id,
+    )
+    verdict = summary["verdict"]
+    (workflow_dir / ".review_pending").unlink(missing_ok=True)
+    if verdict == "approved":
+        coordinator.mark_review_approved(
+            project_root, workflow_dir, iteration, request_id=req_id
+        )
+        coordinator.transition_session_state(
+            workflow_dir,
+            coordinator.STATE_APPROVED,
+            iteration=iteration,
+            request_id=req_id,
+            active_role="user",
+        )
+    elif verdict == "needs_user_input":
+        coordinator.transition_session_state(
+            workflow_dir,
+            coordinator.STATE_NEEDS_USER_INPUT,
+            iteration=iteration,
+            request_id=req_id,
+            active_role="user",
+        )
+    else:
+        coordinator.write_dev_feedback_prompt(
+            workflow_dir,
+            rev_label,
+            iteration,
+            verdict,
+            audit.get("summary", ""),
+            issue_count=summary["issue_count"],
+            repeated_count=summary["repeated_count"],
+        )
+        coordinator.transition_session_state(
+            workflow_dir,
+            coordinator.STATE_CHANGES_REQUESTED,
+            iteration=iteration,
+            request_id=req_id,
+            active_role="developer",
+        )
+    coordinator.write_done_signal(
+        workflow_dir,
+        {
+            "status": "ok",
+            "verdict": verdict,
+            "summary": str(audit.get("summary") or "")[:300],
+            "issue_count": summary["issue_count"],
+            "warning_count": summary["warning_count"],
+            "repeated_count": summary["repeated_count"],
+            "request_id": req_id,
+        },
+        request_id=req_id,
+    )
+    return summary
 
 
 def _run_single_interactive_pane_iteration(
@@ -832,67 +908,18 @@ def _run_single_interactive_pane_iteration(
                                 if disk_fresh
                                 else screen_audit
                             )
-                            summary = coordinator.finalize_audit_outputs(
-                                project_root=project_root,
-                                workflow_dir=workflow_dir,
-                                audit=audit,
-                                iteration=iteration,
-                                duration_sec=max(0.0, now_t - started),
-                                source=f"{rev_cfg['cli']}-interactive",
-                                mock=False,
-                                pre_review_snapshot=pre_snapshot,
-                                request_id=req_id,
+                            summary = _complete_watcher_audit(
+                                project_root,
+                                workflow_dir,
+                                audit,
+                                iteration,
+                                started,
+                                f"{rev_cfg['cli']}-interactive",
+                                pre_snapshot,
+                                req_id,
+                                rev_adapter.display_name,
                             )
                             verdict = summary["verdict"]
-                            (workflow_dir / ".review_pending").unlink(missing_ok=True)
-                            if verdict == "approved":
-                                coordinator.mark_review_approved(
-                                    project_root, workflow_dir, iteration, request_id=req_id
-                                )
-                                coordinator.transition_session_state(
-                                    workflow_dir,
-                                    coordinator.STATE_APPROVED,
-                                    iteration=iteration,
-                                    request_id=req_id,
-                                    active_role="user",
-                                )
-                            elif verdict == "needs_user_input":
-                                coordinator.transition_session_state(
-                                    workflow_dir,
-                                    coordinator.STATE_NEEDS_USER_INPUT,
-                                    iteration=iteration,
-                                    request_id=req_id,
-                                    active_role="user",
-                                )
-                            else:
-                                coordinator.write_dev_feedback_prompt(
-                                    workflow_dir,
-                                    rev_adapter.display_name,
-                                    iteration,
-                                    verdict,
-                                    audit.get("summary", ""),
-                                    issue_count=summary["issue_count"],
-                                    repeated_count=summary["repeated_count"],
-                                )
-                                coordinator.transition_session_state(
-                                    workflow_dir,
-                                    coordinator.STATE_CHANGES_REQUESTED,
-                                    iteration=iteration,
-                                    request_id=req_id,
-                                    active_role="developer",
-                                )
-                            coordinator.write_done_signal(
-                                workflow_dir,
-                                {
-                                    "status": "ok",
-                                    "verdict": verdict,
-                                    "issue_count": summary["issue_count"],
-                                    "warning_count": summary["warning_count"],
-                                    "repeated_count": summary["repeated_count"],
-                                    "request_id": req_id,
-                                },
-                                request_id=req_id,
-                            )
                             coordinator.kill_process_tree(proc.pid)
                             print(
                                 f"\n[{ts()}] === {rev_tag} REVIEW COMPLETE ({'disk' if disk_fresh else 'screen'} capture): {verdict.upper()} ({summary['issue_count']} issue(s)) ===",
@@ -1000,37 +1027,18 @@ def _run_single_interactive_pane_iteration(
                 if audit_path.exists() and curr_mtime > audit_mtime_before:
                     try:
                         audit = coordinator.load_and_validate_audit(audit_path)
-                        summary = coordinator.finalize_audit_outputs(
-                            project_root=project_root,
-                            workflow_dir=workflow_dir,
-                            audit=audit,
-                            iteration=iteration,
-                            duration_sec=max(0.0, time.time() - started),
-                            source=f"{rev_cfg['cli']}-interactive",
-                            mock=False,
-                            pre_review_snapshot=pre_snapshot,
-                            request_id=req_id,
-                        )
-                        verdict = summary["verdict"]
-                        if verdict == "approved":
-                            coordinator.mark_review_approved(
-                                project_root, workflow_dir, iteration, request_id=req_id
-                            )
-                        (workflow_dir / ".review_pending").unlink(missing_ok=True)
-                        coordinator.write_done_signal(
+                        summary = _complete_watcher_audit(
+                            project_root,
                             workflow_dir,
-                            {
-                                "status": "ok",
-                                "verdict": verdict,
-                                "summary": str(audit.get("summary") or "")[:300],
-                                "issue_count": summary["issue_count"],
-                                "warning_count": summary["warning_count"],
-                                "repeated_count": summary["repeated_count"],
-                                "request_id": req_id,
-                            },
-                            request_id=req_id,
+                            audit,
+                            iteration,
+                            started,
+                            f"{rev_cfg['cli']}-interactive",
+                            pre_snapshot,
+                            req_id,
+                            rev_adapter.display_name,
                         )
-                        return 0, verdict, rev_cfg["cli"]
+                        return 0, summary["verdict"], rev_cfg["cli"]
                     except Exception:  # noqa: BLE001
                         pass
                 coordinator.restore_source_violations(

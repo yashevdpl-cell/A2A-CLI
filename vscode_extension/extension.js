@@ -1105,6 +1105,17 @@ function resolveDevTerminal(cwd, knownRevTerminals) {
     devTerminalsByCwd.set(key, namedDev);
     return namedDev;
   }
+  const cfg = loadA2AConfig();
+  const devCli = String((cfg.developer && cfg.developer.cli) || '').toLowerCase();
+  if (devCli) {
+    const cliTerm = vscode.window.terminals.find(
+      (t) => !isRevTerm(t) && String(t?.name || '').toLowerCase().includes(devCli)
+    );
+    if (cliTerm) {
+      devTerminalsByCwd.set(key, cliTerm);
+      return cliTerm;
+    }
+  }
   return null;
 }
 
@@ -1160,7 +1171,7 @@ function buildInteractiveReviewerLaunch(revCli, revCfg, shortPrompt, resumeLast 
     const kExe = revCfg.executable ? `& ${psQuote(revCfg.executable)}` : 'kilo';
     const kParts = [kExe, '--auto'];
     if (model) kParts.push('-m', psQuote(model));
-    if (resumeLast) kParts.push('-c');
+    if (resumeLast) kParts.push('--continue');
     kParts.push('--prompt', psQuote(shortPrompt));
     return kParts.join(' ');
   }

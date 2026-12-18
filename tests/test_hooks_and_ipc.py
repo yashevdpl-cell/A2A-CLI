@@ -1685,6 +1685,39 @@ class HooksAndIpcTests(unittest.TestCase):
         kill_mock.assert_called_with(91234)
         self.assertFalse((self.wf / ".watcher_heartbeat").exists())
 
+    def test_watcher_tokens_and_complete_audit_state_sync(self) -> None:
+        import codex_watcher
+
+        self.assertNotIn("kilo", codex_watcher._BUSY_CONSOLE_TOKENS)
+        (self.root / "app.py").write_text("x = 1\n", encoding="utf-8")
+        coordinator.atomic_write_json(
+            self.wf / ".review_pending",
+            {"request_id": "req-exit-1", "iteration": 1, "reviewer_cli": "kilocode", "timestamp": time.time()},
+        )
+        audit = {
+            "verdict": "changes_requested",
+            "summary": "Fix bug.",
+            "tests_run": {"command": "pytest", "exit_code": 1, "executed": 1, "passed": 0, "failed": 1, "notes": ""},
+            "issues": [{"severity": "high", "file": "app.py", "line": 1, "description": "Bug", "suggested_fix": "Fix"}],
+        }
+        summary = codex_watcher._complete_watcher_audit(
+            self.root,
+            self.wf,
+            audit,
+            iteration=1,
+            started=time.time() - 1.0,
+            source="kilocode-interactive",
+            pre_snapshot=coordinator.compute_file_snapshot(self.root),
+            req_id="req-exit-1",
+            rev_label="Kilo Code",
+        )
+        self.assertEqual(summary["verdict"], "changes_requested")
+        self.assertFalse((self.wf / ".review_pending").exists())
+        self.assertTrue((self.wf / ".dev_feedback_prompt.md").exists())
+        sess = coordinator.load_session_state(self.wf)
+        self.assertEqual(sess["state"], coordinator.STATE_CHANGES_REQUESTED)
+        self.assertEqual(sess["request_id"], "req-exit-1")
+
 
 if __name__ == "__main__":
     unittest.main()

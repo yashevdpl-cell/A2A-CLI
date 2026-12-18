@@ -719,6 +719,11 @@ class CliTests(unittest.TestCase):
         codex_data = json.loads(a2a_toggle.CODEX_HOOKS_JSON.read_text(encoding="utf-8"))
         self.assertEqual(codex_data["hooks"]["Stop"][0]["hooks"][0]["timeout"], 900)
         self.assertEqual(codex_data["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"], 15)
+        if os.name == "nt":
+            stop_cmd = codex_data["hooks"]["Stop"][0]["hooks"][0]["command"]
+            pre_cmd = codex_data["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+            self.assertFalse(stop_cmd.startswith('"'), f"Quoted Windows Codex hook breaks PowerShell: {stop_cmd}")
+            self.assertFalse(pre_cmd.startswith('"'), f"Quoted Windows Codex hook breaks PowerShell: {pre_cmd}")
 
         a2a_toggle.sync_developer_hooks(
             {"developer": {"cli": "claude"}, "reviewer": {"cli": "agy"}},

@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.8"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.9"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,11 +141,44 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.8"
+    return "0.2.9"
 
 
 def _emit_json(payload: Any) -> None:
     print(json.dumps(payload, indent=2))
+
+
+def _win_short_path(path_str: str) -> str:
+    """Return Windows 8.3 space-free short path when available, else original path."""
+    if os.name != "nt" or " " not in path_str:
+        return path_str
+    try:
+        import ctypes
+
+        GetShortPathNameW = ctypes.windll.kernel32.GetShortPathNameW
+        buf = ctypes.create_unicode_buffer(1024)
+        n = GetShortPathNameW(str(path_str), buf, len(buf))
+        if 0 < n < len(buf) and " " not in buf.value:
+            return buf.value
+    except Exception:
+        pass
+    return path_str
+
+
+def _format_hook_cmd(script_path: Path, extra_args: str = "", ps_style: bool = False) -> str:
+    """Format a Python hook command safe for PowerShell, CMD, and POSIX shells."""
+    py_exe = sys.executable or "python"
+    suffix = f" {extra_args.strip()}" if extra_args.strip() else ""
+    if os.name == "nt":
+        py_short = _win_short_path(str(py_exe)).replace("\\", "/")
+        sc_short = _win_short_path(str(script_path)).replace("\\", "/")
+        if " " not in py_short and " " not in sc_short:
+            return f"{py_short} -B {sc_short}{suffix}"
+        if ps_style:
+            py_ps = str(py_exe).replace("'", "''")
+            sc_ps = str(script_path).replace("'", "''")
+            return f"& '{py_ps}' -B '{sc_ps}'{suffix}"
+    return f'"{py_exe}" -B "{script_path}"{suffix}'
 
 
 def set_hook_enabled(enabled: bool) -> None:
@@ -165,14 +198,14 @@ def set_hook_enabled(enabled: bool) -> None:
         entry = {}
     entry["enabled"] = enabled
     if enabled:
-        py_exe = sys.executable or "python"
         hook_script = _resolve_stop_hook_script()
+        expected_cmd = _format_hook_cmd(hook_script)
         stop_list = entry.get("Stop")
         if not isinstance(stop_list, list) or not stop_list:
             stop_list = [
                 {
                     "type": "command",
-                    "command": f'"{py_exe}" -B "{hook_script}"',
+                    "command": expected_cmd,
                     "timeout": 900,
                 }
             ]
@@ -181,8 +214,9 @@ def set_hook_enabled(enabled: bool) -> None:
                 if isinstance(item, dict) and "codex_stop_review.py" in str(item.get("command", "")):
                     if int(item.get("timeout", 0) or 0) < 900:
                         item["timeout"] = 900
-                    if "./hooks/" in str(item.get("command", "")):
-                        item["command"] = f'"{py_exe}" -B "{hook_script}"'
+                    cur_cmd = str(item.get("command", ""))
+                    if "./hooks/" in cur_cmd or (os.name == "nt" and cur_cmd.startswith('"')):
+                        item["command"] = expected_cmd
         entry["Stop"] = stop_list
     data["codex-auto-review"] = entry
     coordinator.atomic_write_json(HOOKS_JSON, data, indent=2)
@@ -625,7 +659,6 @@ def _sync_claude_stop_hook(active: bool) -> None:
     pre_filtered = _strip_claude("UserPromptSubmit")
 
     if active:
-        py_exe = sys.executable or "python"
         hook_script = _resolve_stop_hook_script()
         filtered.append(
             {
@@ -633,7 +666,7 @@ def _sync_claude_stop_hook(active: bool) -> None:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": f'"{py_exe}" -B "{hook_script}" --protocol claude --caller-cli claude',
+                        "command": _format_hook_cmd(hook_script, "--protocol claude --caller-cli claude"),
                         "timeout": 900,
                     }
                 ],
@@ -645,7 +678,10 @@ def _sync_claude_stop_hook(active: bool) -> None:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": f'"{py_exe}" -B "{hook_script}" --protocol claude --caller-cli claude --hook-event UserPromptSubmit',
+                        "command": _format_hook_cmd(
+                            hook_script,
+                            "--protocol claude --caller-cli claude --hook-event UserPromptSubmit",
+                        ),
                         "timeout": 15,
                     }
                 ],
@@ -749,9 +785,8 @@ def _sync_minimax_stop_hook(active: bool) -> None:
 
     if active:
         data["enabled"] = True
-        py_exe = sys.executable or "python"
         hook_script = _resolve_stop_hook_script()
-        cmd_str = f'"{py_exe}" -B "{hook_script}" --protocol minimax --caller-cli minimax --async-handoff'
+        cmd_str = _format_hook_cmd(hook_script, "--protocol minimax --caller-cli minimax --async-handoff")
         filtered.append(
             {
                 "hooks": [
@@ -890,6 +925,7 @@ import os from "node:os";
 import path from "node:path";
 
 let a2aInFlight = false;
+const retriedSessions = new Set();
 const STRICT_DEV_RULE = {strict_rule_js};
 const A2A_CFG_DIR = path.join(os.homedir(), ".gemini", "config");
 
@@ -928,22 +964,37 @@ async function extractLastAssistantText(client, sessionID) {{
 }}
 
 function runStopReview(cwd, payload) {{
-  return new Promise((resolve) => {{
-    const child = execFile(
-      "{py_exe}",
-      ["-B", "{hook_script}", "--protocol", "kilocode", "--caller-cli", "kilocode"],
-      {{ cwd, timeout: 900000 }},
-      (_err, stdout) => {{
-        try {{
-          resolve(stdout && stdout.trim() ? JSON.parse(stdout.trim()) : null);
-        }} catch {{
-          resolve(null);
-        }}
+  const pyCandidates = [
+    "{py_exe}",
+    ...(process.platform === "win32" ? ["python", "python3"] : ["python3", "python"]),
+  ].filter(Boolean);
+  const tryAt = (idx) =>
+    new Promise((resolve) => {{
+      const bin = pyCandidates[idx];
+      if (!bin) {{
+        resolve(null);
+        return;
       }}
-    );
-    child.stdin.write(JSON.stringify(payload));
-    child.stdin.end();
-  }});
+      const child = execFile(
+        bin,
+        ["-B", "{hook_script}", "--protocol", "kilocode", "--caller-cli", "kilocode"],
+        {{ cwd: cwd || process.cwd(), timeout: 900000 }},
+        (err, stdout) => {{
+          if (err && err.code === "ENOENT" && idx + 1 < pyCandidates.length) {{
+            tryAt(idx + 1).then(resolve);
+            return;
+          }}
+          try {{
+            resolve(stdout && stdout.trim() ? JSON.parse(stdout.trim()) : null);
+          }} catch {{
+            resolve(null);
+          }}
+        }}
+      );
+      child.stdin.write(JSON.stringify(payload));
+      child.stdin.end();
+    }});
+  return tryAt(0);
 }}
 
 function markKiloDeveloperActive(workDir) {{
@@ -969,8 +1020,8 @@ function markKiloDeveloperActive(workDir) {{
 
 export const A2AReviewPlugin = async ({{ client, directory }}) => ({{
   "experimental.chat.system.transform": async (_input, output) => {{
-    if (output && Array.isArray(output.system) && isKiloActiveDeveloper(directory)) {{
-      markKiloDeveloperActive(directory);
+    if (output && Array.isArray(output.system) && isKiloActiveDeveloper(directory || process.cwd())) {{
+      markKiloDeveloperActive(directory || process.cwd());
       output.system.push(STRICT_DEV_RULE);
     }}
   }},
@@ -978,17 +1029,23 @@ export const A2AReviewPlugin = async ({{ client, directory }}) => ({{
     if (event.type !== "session.idle" || a2aInFlight) return;
     const sessionID = event.properties?.sessionID;
     if (!sessionID) return;
+    const effectiveCwd = directory || process.cwd();
     a2aInFlight = true;
     let promptToSend = "";
     try {{
       const lastText = await extractLastAssistantText(client, sessionID);
-      const resp = await runStopReview(directory, {{
-        cwd: directory,
+      const stopActive = retriedSessions.has(sessionID);
+      const resp = await runStopReview(effectiveCwd, {{
+        cwd: effectiveCwd,
         session_id: sessionID,
         last_assistant_message: lastText,
+        stop_hook_active: stopActive,
       }});
       if (resp && resp.decision === "block" && resp.reason) {{
+        retriedSessions.add(sessionID);
         promptToSend = resp.reason;
+      }} else {{
+        retriedSessions.delete(sessionID);
       }}
     }} finally {{
       a2aInFlight = false;
@@ -3296,7 +3353,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.8")
+            version = pkg.get("version", "0.2.9")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass
@@ -3501,7 +3558,6 @@ def _sync_codex_stop_hook(active: bool) -> None:
     pre_list = _strip_codex("UserPromptSubmit")
 
     if active:
-        py_exe = sys.executable or "python"
         turn_done_script = CODEX_HOOKS_DIR / "codex_turn_done.py"
         hook_script = _resolve_stop_hook_script()
         stop_list.append(
@@ -3509,7 +3565,7 @@ def _sync_codex_stop_hook(active: bool) -> None:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": f'"{py_exe}" -B "{turn_done_script}"',
+                        "command": _format_hook_cmd(turn_done_script, ps_style=True),
                         "timeout": 900,
                     }
                 ]
@@ -3520,7 +3576,11 @@ def _sync_codex_stop_hook(active: bool) -> None:
                 "hooks": [
                     {
                         "type": "command",
-                        "command": f'"{py_exe}" -B "{hook_script}" --protocol codex --caller-cli codex --hook-event UserPromptSubmit',
+                        "command": _format_hook_cmd(
+                            hook_script,
+                            "--protocol codex --caller-cli codex --hook-event UserPromptSubmit",
+                            ps_style=True,
+                        ),
                         "timeout": 15,
                     }
                 ]
@@ -3679,8 +3739,10 @@ def handle_sync(source_dir: Path) -> int:
         print(f"[SYNC] {src.name} -> {dst}")
         copied += 1
     if copied == 0 and skipped_same > 0:
+        active_settings = _auto_configure_initial_settings()
+        sync_developer_hooks(active_settings, enabled=not DISABLED_FLAG.exists())
         print(
-            "[SYNC] Source matches deployed hooks directory. "
+            "[SYNC] Source matches deployed hooks directory; refreshed active CLI hooks. "
             "Run 'a2a sync' inside your a2a_cli repo (or pass --source <repo>) to deploy repo edits."
         )
         return 0
