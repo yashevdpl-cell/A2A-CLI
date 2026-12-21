@@ -417,7 +417,8 @@ provider:
                 providers.load_custom_providers(Path(tmp) / "nonexistent.json")
 
     def test_strict_developer_instructions_across_adapters(self) -> None:
-        self.assertIn("NEVER execute code", providers.STRICT_DEVELOPER_INSTRUCTIONS)
+        self.assertIn("non-destructive setup/dependency commands", providers.STRICT_DEVELOPER_INSTRUCTIONS)
+        self.assertIn("ask the user for permission before running dangerous/destructive commands", providers.STRICT_DEVELOPER_INSTRUCTIONS)
         self.assertIn("NEVER create test files", providers.STRICT_DEVELOPER_INSTRUCTIONS)
         for cls, exe in (
             (providers.CodexAdapter, "codex.exe"),

@@ -733,26 +733,35 @@ def _handle_interactive_reviewer_turn(
             ],
         }
 
-    if (
-        audit.get("verdict") == "approved"
-        and not audit.get("issues")
-        and not hook_input.get("stop_hook_active", False)
-    ):
-        tests_ok, test_reason = coordinator.has_valid_test_evidence(audit.get("tests_run"))
-        if not tests_ok:
-            retry_decision = "continue" if protocol == "agy" else "block"
-            log(
-                f"Interactive {rev_cli} returned approved with empty issues but invalid/failing tests_run "
-                f"({test_reason}); bouncing once to Reviewer."
+    if audit.get("verdict") == "approved" and not hook_input.get("stop_hook_active", False):
+        cfg_block = {
+            str(s).lower()
+            for s in coordinator.load_project_config(workflow_dir).get(
+                "block_on_severities", ["critical", "high", "medium"]
             )
-            return 0, format_hook_response(
-                retry_decision,
-                f"Approval blocked because tests_run is failing or invalid ({test_reason}). "
-                "If those failures are obsolete pre-fix assertions in '.workflow/generated_tests/', "
-                "update or remove them and re-run tests so exit_code=0 and failed=0 before approving; "
-                "if real application defects remain, set verdict='changes_requested' and list them in 'issues'.",
-                protocol=protocol,
-            )
+        }
+        has_blocking_issue = any(
+            str(i.get("severity", "medium")).lower() in cfg_block
+            for i in (audit.get("issues") or [])
+            if isinstance(i, dict)
+        )
+        if not has_blocking_issue:
+            tests_ok, test_reason = coordinator.has_valid_test_evidence(audit.get("tests_run"))
+            if not tests_ok:
+                retry_decision = "continue" if protocol == "agy" else "block"
+                log(
+                    f"Interactive {rev_cli} returned approved with no blocking issues but invalid/failing tests_run "
+                    f"({test_reason}); bouncing once to Reviewer."
+                )
+                return 0, format_hook_response(
+                    retry_decision,
+                    f"Approval blocked because tests_run is failing or invalid ({test_reason}). "
+                    "If failures are obsolete pre-fix assertions in '.workflow/generated_tests/', "
+                    "update or remove them and re-run tests so exit_code=0 and failed=0 before approving; "
+                    "if real application defects remain, set verdict='changes_requested' and list them in 'issues'; "
+                    "if a required browser/E2E runtime is unavailable in this environment, set verdict='needs_user_input' and explain why.",
+                    protocol=protocol,
+                )
 
     pending_file.unlink(missing_ok=True)
     pre_snapshot = None
@@ -1391,8 +1400,9 @@ def run_stop_review(
     return _done(
         "continue",
         f"{rev_label} review & tests ({pane_loc}) found {issue_count} blocking issue(s).{repeat_note} "
-        "Read .workflow/audit.md and .workflow/audit_report.json and fix the application code. "
-        "Do NOT create test files, execute scripts/apps, perform manual CLI runs, or run tests yourself—the Reviewer handles ALL testing and execution.",
+        "Read .workflow/audit.md and .workflow/audit_report.json and fix the reported issues (code and required project config/docs/lockfiles). "
+        "You may run necessary non-destructive setup/dependency commands (ask user permission before dangerous commands). "
+        "Do NOT create test files or run tests/linters/manual smoke checks yourself—the Reviewer handles ALL testing and verification.",
     )
 
 

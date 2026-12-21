@@ -236,10 +236,12 @@ STRICT_DEVELOPER_INSTRUCTIONS = (
     "A2A Developer Mode (STRICT): For any coding or fix task: "
     "(1) Create '.workflow/requirement.md' first if missing; whenever the user requests new or modified "
     "features on an existing project, automatically update/append them to '.workflow/requirement.md' before coding. "
-    "(2) Write or edit ONLY application source files; NEVER create test files. "
-    "(3) NEVER execute code, run the script/app/server, perform manual CLI smoke tests, "
-    "pipe test inputs, or run pytest/unittest/npm test/linters yourself. "
-    "Leave ALL testing, execution, and runtime verification exclusively to the independent Reviewer."
+    "(2) Write or edit application source files plus required project config/docs/lockfiles (e.g., package.json, README.md, tsconfig.json); "
+    "NEVER create test files or edit '.workflow/generated_tests/'. "
+    "(3) You may run necessary non-destructive setup/dependency commands (e.g., npm install, pip install, lockfile generation) "
+    "when needed or requested by the Reviewer, but ALWAYS ask the user for permission before running dangerous/destructive commands "
+    "(deletes outside project, global installs, git push/force, system changes). "
+    "NEVER run pytest/unittest/npm test/linters or manual smoke checks to self-verify; leave ALL testing and verification to the independent Reviewer."
 )
 
 AUTH_ERROR_MARKERS = (

@@ -1883,6 +1883,60 @@ class HooksAndIpcTests(unittest.TestCase):
         done_data = json.loads((self.wf / ".review_done_bounce-1.json").read_text(encoding="utf-8"))
         self.assertEqual(done_data["verdict"], "approved")
 
+    def test_interactive_reviewer_approved_with_low_note_and_failed_tests_bounces_once(self) -> None:
+        import codex_watcher
+
+        self.assertIn("playwright", codex_watcher._BUSY_CONSOLE_TOKENS)
+        self.assertIn("chromium", codex_watcher._BUSY_CONSOLE_TOKENS)
+        self.assertNotIn("kilo", codex_watcher._BUSY_CONSOLE_TOKENS)
+
+        (self.root / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (self.wf / "requirement.md").write_text("# Browser App\n", encoding="utf-8")
+        pending = self.wf / ".review_pending"
+        coordinator.atomic_write_json(
+            pending,
+            {"request_id": "bounce-low-1", "iteration": 2, "reviewer_cli": "codex", "timestamp": time.time()},
+        )
+        coordinator.atomic_write_json(
+            self.wf / ".pre_review_snapshot.json",
+            coordinator.compute_file_snapshot(self.root),
+        )
+        low_note_msg = json.dumps(
+            {
+                "verdict": "approved",
+                "summary": "Core passes; browser E2E failed without Chromium.",
+                "tests_run": {
+                    "command": "npx playwright test",
+                    "exit_code": 1,
+                    "executed": 6,
+                    "passed": 2,
+                    "failed": 4,
+                    "notes": "Browser runtime missing.",
+                },
+                "issues": [
+                    {
+                        "severity": "low",
+                        "file": "app.py",
+                        "line": 1,
+                        "description": "Minor spacing note.",
+                        "suggested_fix": "Optional.",
+                    }
+                ],
+            }
+        )
+        rc, resp = codex_stop_review._handle_interactive_reviewer_turn(
+            {"last_assistant_message": low_note_msg, "stop_hook_active": False},
+            self.root,
+            self.wf,
+            pending,
+            protocol="codex",
+            reviewer_cli="codex",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual((resp or {}).get("decision"), "block")
+        self.assertIn("needs_user_input", (resp or {}).get("reason", ""))
+        self.assertTrue(pending.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

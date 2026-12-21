@@ -187,12 +187,12 @@ class ExtensionBridgeAndThemesTests(unittest.TestCase):
                 dirs = a2a_toggle._ide_extension_dirs(REPO_ROOT)
                 pairs = a2a_toggle.sync_pairs(REPO_ROOT)
             dir_strs = {str(d) for d in dirs}
-            self.assertIn(str(home / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.13"), dir_strs)
-            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.13"), dir_strs)
-            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.13"), dir_strs)
+            self.assertIn(str(home / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.14"), dir_strs)
+            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.14"), dir_strs)
+            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.14"), dir_strs)
             dst_strs = {str(dst) for _, dst in pairs}
-            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.13" / "extension.js"), dst_strs)
-            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.13" / "extension.js"), dst_strs)
+            self.assertIn(str(home / ".antigravity-ide" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.14" / "extension.js"), dst_strs)
+            self.assertIn(str(home / ".cursor" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.14" / "extension.js"), dst_strs)
 
     def test_extension_exposes_unified_stop_workflow(self) -> None:
         ext_js = (REPO_ROOT / "vscode_extension" / "extension.js").read_text(encoding="utf-8")

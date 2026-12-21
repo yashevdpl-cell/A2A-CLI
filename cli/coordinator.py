@@ -1817,6 +1817,15 @@ def build_codex_prompt(
             "and report all bugs, security issues, and test failures."
         )
 
+    parts.append(
+        "For browser/UI or E2E tests, run headlessly with explicit short timeouts and ALWAYS stop any "
+        "temporary dev server or browser process before finishing. "
+        "Report combined results for ALL tests you ran in 'tests_run' (never omit failing browser tests "
+        "or report 'approved' when required tests failed or could not run). "
+        "If a required browser runtime or display is unavailable headlessly, use verdict 'needs_user_input' "
+        "and explain what is missing instead of approving."
+    )
+
     profile = str(config.get("reviewer_profile", "default")).lower()
     if PROFILE_INSTRUCTIONS.get(profile):
         parts.append(PROFILE_INSTRUCTIONS[profile])
@@ -1884,9 +1893,9 @@ def write_dev_feedback_prompt(
         f"{repeat_line}\n"
         "## Instructions\n"
         "1. Read `.workflow/audit.md` and `.workflow/audit_report.json`.\n"
-        "2. Fix every blocking issue in the application code while preserving all requirements in `.workflow/requirement.md`.\n"
-        "3. Do NOT create test files, execute code/scripts/servers, perform manual CLI smoke checks, "
-        "or run tests/linters yourself—the Reviewer handles ALL testing and execution.\n"
+        "2. Fix every blocking issue in application code and required project config/docs/lockfiles while preserving all requirements in `.workflow/requirement.md`.\n"
+        "3. You may run necessary non-destructive setup/dependency commands (e.g., `npm install`, `pip install`) when requested by the Reviewer; ask user permission before dangerous/destructive commands. "
+        "Do NOT create test files or run tests/linters/manual smoke checks yourself—the Reviewer handles ALL testing and verification.\n"
     )
     atomic_write_text(target, content)
     return target
@@ -2548,9 +2557,9 @@ def run_developer_step(
     if iteration == 1:
         banner(label, "Implementing application code from requirement.md...")
         prompt = (
-            f"Read '{req_rel}' and implement all required application code "
-            "in the current workspace. Do NOT create test files, execute scripts/apps, "
-            "perform manual CLI runs, or run any tests yourself."
+            f"Read '{req_rel}' and implement all required application code and project config/docs "
+            "in the current workspace. You may run necessary non-destructive setup/dependency commands (ask user permission before dangerous commands). "
+            "Do NOT create test files or run any tests/linters/smoke checks yourself."
         )
     else:
         banner(
@@ -2559,9 +2568,9 @@ def run_developer_step(
         )
         prompt = (
             f"Read '{req_rel}' and the reviewer's audit report in '{audit_rel}'. "
-            "Fix every reported issue in the application code while keeping all "
-            "requirements intact. Do NOT create test files, execute scripts/apps, "
-            "perform manual CLI runs, or run any tests yourself."
+            "Fix every reported issue in application code and required project config/docs/lockfiles while keeping all "
+            "requirements intact. You may run necessary non-destructive setup/dependency commands (ask user permission before dangerous commands). "
+            "Do NOT create test files or run any tests/linters/smoke checks yourself."
         )
 
     cmd = active_adapter.build_developer_cmd(

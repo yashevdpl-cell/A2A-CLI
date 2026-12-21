@@ -1500,8 +1500,9 @@ function deliverAsyncDeveloperFeedback(entry, verdict, issueCount, syncTimedOut 
   } else {
     const feedbackPrompt =
       `Reviewer found ${issueCount || 'blocking'} issue(s) (Iteration ${entry.iteration}). ` +
-      `Read .workflow/.dev_feedback_prompt.md and .workflow/audit.md and fix every reported issue in the application code. ` +
-      `Do NOT create test files, execute scripts/apps, perform manual CLI runs, or run tests yourself.`;
+      `Read .workflow/.dev_feedback_prompt.md and .workflow/audit.md and fix every reported issue (code and required project config/docs/lockfiles). ` +
+      `You may run necessary non-destructive setup/dependency commands (ask user permission before dangerous commands). ` +
+      `Do NOT create test files or run tests/linters/manual smoke checks yourself.`;
     logLine(`Delivering async review feedback into live Developer terminal for ${entry.cwd}.`);
     sendPromptToTerminal(devTerm, feedbackPrompt);
   }

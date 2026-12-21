@@ -275,6 +275,8 @@ class CoordinatorTests(unittest.TestCase):
             self.assertIn("Do NOT modify any application source files", prompt)
             self.assertIn("existing project tests and the newly generated tests", prompt)
             self.assertIn("cosmetic/UI nitpicks", prompt)
+            self.assertIn("headlessly", prompt)
+            self.assertIn("needs_user_input", prompt)
 
     def test_finalize_audit_outputs_and_delta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -65,9 +65,9 @@ CODEX_HANDOFF_RULE_TEXT = (
     "When the user asks you to build, create, or fix a project, app, script, or feature (coding tasks—not pure Q&A):\n"
     "1. First create `.workflow/requirement.md` summarizing the user's requirements clearly if missing, "
     "and whenever the user asks for a new or updated feature on an existing project, automatically update/append it to `.workflow/requirement.md` before coding.\n"
-    "2. Implement or fix ONLY application source code in the workspace. Do NOT create test files.\n"
-    "3. **Do NOT execute scripts/apps/servers, perform manual CLI smoke runs, pipe sample inputs, or run unit tests/linters yourself.** "
-    "The configured Reviewer CLI is solely responsible for independent audit, test generation, and all execution.\n"
+    "2. Implement or fix application source code plus required project config, lockfiles, and docs (e.g., `package.json`, `README.md`, `tsconfig.json`). Do NOT create test files or edit `.workflow/generated_tests/`.\n"
+    "3. You may run necessary non-destructive setup/dependency commands (e.g., `npm install`, `pip install`, lockfile generation) when needed or requested by the Reviewer; **always ask the user for permission before running dangerous or destructive commands** (deletes outside project, global installs, `git push`/force, system changes). **Do NOT run unit tests, linters, or manual CLI smoke checks yourself.** "
+    "The configured Reviewer CLI is solely responsible for independent audit, test generation, and verification.\n"
     "4. When you finish writing/editing code and end your turn, finish cleanly so the A2A Stop hook hands off to the configured Reviewer CLI. "
     "(Do NOT edit code or re-trigger review when reporting that the Reviewer already APPROVED the project.)\n"
 )
@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.13"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.14"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,7 +141,7 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.13"
+    return "0.2.14"
 
 
 def _emit_json(payload: Any) -> None:
@@ -2064,8 +2064,9 @@ def _run_post_interactive_review_loop(
         if dev_cfg["cli"] == "minimax":
             fix_prompt = (
                 "Read '.workflow/requirement.md' and the reviewer's audit report in '.workflow/audit.md'. "
-                "Fix every reported issue in the application code while keeping all requirements intact. "
-                "Do NOT create test files, execute code/scripts, perform manual CLI checks, or run tests."
+                "Fix every reported issue in application code and required project config/docs/lockfiles while keeping all requirements intact. "
+                "You may run necessary non-destructive setup/dependency commands (ask user permission before dangerous commands). "
+                "Do NOT create test files or run tests/linters/manual smoke checks yourself."
             )
             fix_cmd = [dev_bin, "exec", "--continue", "--permission", "full", "--cwd", str(workdir)]
             if dev_cfg["model"]:
@@ -3479,7 +3480,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.13")
+            version = pkg.get("version", "0.2.14")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass
