@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="A2A Multi-CLI Orchestrator" width="100%" />
+  <img src="https://raw.githubusercontent.com/yashevdpl-cell/A2A-CLI/main/vscode_extension/assets/banner.png" alt="A2A Multi-CLI Orchestrator" width="100%" />
 </p>
 
 <h1 align="center">A2A Multi-CLI Orchestrator</h1>
