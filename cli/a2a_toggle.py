@@ -84,7 +84,7 @@ MINIMAX_HOOKS_JSON = Path.home() / ".minimax" / "hooks.json"
 GEMINI_SETTINGS_JSON = Path.home() / ".gemini" / "settings.json"
 KILO_PLUGIN_JS = Path.home() / ".config" / "kilo" / "plugins" / "a2a_review.js"
 LOCAL_BIN_DIR = Path.home() / ".local" / "bin"
-VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.12"
+VSCODE_EXT_DIR = Path.home() / ".vscode" / "extensions" / "a2a-orchestrator.a2a-multi-cli-0.2.13"
 
 SIGNAL_FILES = (
     ".watcher_heartbeat",
@@ -141,7 +141,7 @@ def get_version(source_dir: Path | None = None) -> str:
                 return ver.strip()
         except (OSError, json.JSONDecodeError):
             pass
-    return "0.2.12"
+    return "0.2.13"
 
 
 def _emit_json(payload: Any) -> None:
@@ -1829,6 +1829,7 @@ def _run_post_interactive_review_loop(
     timeout: int,
     start_iteration: int = 1,
     resume_reviewer: bool = False,
+    open_dev_while_reviewing: bool = False,
 ) -> int:
     """Run split-pane (or local) review & Developer fix loop if interactive session exited unreviewed."""
     import codex_stop_review
@@ -1841,6 +1842,61 @@ def _run_post_interactive_review_loop(
     eff_timeout = float(config.get("timeout", timeout) or 300)
 
     iteration = max(1, int(start_iteration))
+    if (
+        open_dev_while_reviewing
+        and is_bridge_alive(workdir)
+        and dev_adapter.supports_native_stop_hook
+    ):
+        coordinator.atomic_write_json(
+            workflow_dir / ".hook_state.json",
+            {"iteration": iteration},
+        )
+        bridge_kwargs: dict[str, Any] = {
+            "timeout_sec": eff_timeout,
+            "reviewer_settings": rev_cfg,
+            "developer_settings": dev_cfg,
+            "async_handoff": True,
+        }
+        if "resume_session" in inspect.signature(codex_stop_review.delegate_to_vscode_bridge).parameters:
+            bridge_kwargs["resume_session"] = bool(resume_reviewer)
+        try:
+            codex_stop_review.delegate_to_vscode_bridge(
+                workdir,
+                iteration,
+                config,
+                **bridge_kwargs,
+            )
+        except KeyboardInterrupt:
+            coordinator.interrupt_workflow(workdir, reason="Review loop interrupted by user (Ctrl+C).")
+            print("\n[A2A] Interrupted during review. Run 'a2a resume' to continue.")
+            return 130
+        except Exception as exc:  # noqa: BLE001
+            coordinator.transition_session_state(
+                workflow_dir,
+                coordinator.STATE_INTERRUPTED,
+                iteration=iteration,
+                interrupted_from=coordinator.STATE_REVIEW_PENDING,
+                active_role="user",
+                error=str(exc),
+            )
+            print(f"\n[A2A] Failed to start review: {exc}\nRun 'a2a resume' to retry from Iteration {iteration}.")
+            return 1
+        return _launch_interactive_dev_loop(
+            workdir,
+            coordinator.load_a2a_settings(),
+            dev_adapter,
+            dev_bin,
+            dev_cfg,
+            rev_adapter,
+            rev_cfg,
+            max_iterations,
+            timeout,
+            initial_prompt="",
+            resume_last=True,
+            start_iteration=iteration,
+            review_in_progress=True,
+        )
+
     while max_iterations == 0 or iteration <= max_iterations:
         req_id = uuid.uuid4().hex
         print(
@@ -2172,6 +2228,7 @@ def _launch_interactive_dev_loop(
     initial_prompt: str = "",
     resume_last: bool = False,
     start_iteration: int = 1,
+    review_in_progress: bool = False,
 ) -> int:
     """Run interactive Developer CLI and automatically continue into Reviewer loop on exit."""
     if not _check_safe_workdir(workdir):
@@ -2179,18 +2236,23 @@ def _launch_interactive_dev_loop(
     _enable_a2a_flags(settings)
     workflow_dir = workdir / ".workflow"
     workflow_dir.mkdir(parents=True, exist_ok=True)
-    coordinator.clear_stale_review_pending(workdir, workflow_dir)
+    if not review_in_progress:
+        coordinator.clear_stale_review_pending(workdir, workflow_dir)
     session_path = workflow_dir / ".dev_session.json"
     baseline_snapshot = coordinator.compute_file_snapshot(workdir)
+    prev_dev_session_id = ""
     if session_path.exists():
         try:
             old_sess = json.loads(session_path.read_text(encoding="utf-8-sig"))
-            if isinstance(old_sess, dict) and isinstance(old_sess.get("baseline_snapshot"), dict) and old_sess["baseline_snapshot"]:
-                baseline_snapshot = old_sess["baseline_snapshot"]
+            if isinstance(old_sess, dict):
+                if isinstance(old_sess.get("baseline_snapshot"), dict) and old_sess["baseline_snapshot"]:
+                    baseline_snapshot = old_sess["baseline_snapshot"]
+                prev_dev_session_id = str(old_sess.get("developer_session_id") or "").strip()
         except (OSError, json.JSONDecodeError):
             pass
 
-    (workflow_dir / ".stop_requested").unlink(missing_ok=True)
+    if not review_in_progress:
+        (workflow_dir / ".stop_requested").unlink(missing_ok=True)
     term_prog = os.environ.get("TERM_PROGRAM", "").strip().lower()
     is_vscode_host = bool(
         term_prog in ("vscode", "antigravity", "antigravity-ide", "cursor", "windsurf", "kiro", "trae", "codium")
@@ -2204,26 +2266,27 @@ def _launch_interactive_dev_loop(
         if is_vscode_host
         else ("wt" if os.environ.get("WT_SESSION") else "console")
     )
-    coordinator.atomic_write_json(
-        session_path,
-        {
-            "active": True,
-            "developer_cli": dev_cfg["cli"],
-            "reviewer_cli": rev_cfg["cli"],
-            "launch_host": launch_host,
-            "started_at": time.time(),
-            "review_approved": False,
-            "baseline_snapshot": baseline_snapshot,
-        },
-    )
-    coordinator.transition_session_state(
-        workflow_dir,
-        coordinator.STATE_DEVELOPER_ACTIVE,
-        iteration=max(0, start_iteration - 1),
-        active_role="developer",
-        developer=dev_cfg,
-        reviewer=rev_cfg,
-    )
+    dev_session_payload: dict[str, Any] = {
+        "active": True,
+        "developer_cli": dev_cfg["cli"],
+        "reviewer_cli": rev_cfg["cli"],
+        "launch_host": launch_host,
+        "started_at": time.time(),
+        "review_approved": False,
+        "baseline_snapshot": baseline_snapshot,
+    }
+    if review_in_progress and prev_dev_session_id:
+        dev_session_payload["developer_session_id"] = prev_dev_session_id
+    coordinator.atomic_write_json(session_path, dev_session_payload)
+    if not review_in_progress:
+        coordinator.transition_session_state(
+            workflow_dir,
+            coordinator.STATE_DEVELOPER_ACTIVE,
+            iteration=max(0, start_iteration - 1),
+            active_role="developer",
+            developer=dev_cfg,
+            reviewer=rev_cfg,
+        )
 
     use_resume = bool(resume_last and dev_adapter.supports_session_resume)
     cmd = dev_adapter.build_interactive_cmd(
@@ -2234,7 +2297,12 @@ def _launch_interactive_dev_loop(
         resume_last=use_resume,
         role="developer",
     )
-    if dev_adapter.supports_native_stop_hook:
+    if review_in_progress:
+        mode_note = (
+            f"{rev_adapter.display_name} is reviewing in the right pane; "
+            f"{dev_adapter.display_name} will receive results automatically."
+        )
+    elif dev_adapter.supports_native_stop_hook:
         mode_note = (
             f"When {dev_adapter.display_name} finishes a coding turn, "
             f"{rev_adapter.display_name} will automatically open in a split pane and loop until approved (no /exit needed)."
@@ -2653,6 +2721,7 @@ def handle_resume(
             timeout,
             start_iteration=resume_iter,
             resume_reviewer=same_rev,
+            open_dev_while_reviewing=True,
         )
 
     changes_pending = (
@@ -3410,7 +3479,7 @@ def _vscode_ext_dir(source_dir: Path) -> Path:
             pkg = json.loads(pkg_path.read_text(encoding="utf-8-sig"))
             publisher = pkg.get("publisher", "local")
             name = pkg.get("name", "a2a-multi-cli")
-            version = pkg.get("version", "0.2.12")
+            version = pkg.get("version", "0.2.13")
             return Path.home() / ".vscode" / "extensions" / f"{publisher}.{name}-{version}"
         except (OSError, json.JSONDecodeError):
             pass

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "a2a-cli"
-version = "0.2.12"
+version = "0.2.13"
 description = "Multi-CLI Developer + Reviewer & Tester split-terminal orchestration CLI"
 readme = "README.md"
 requires-python = ">=3.11"

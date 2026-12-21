@@ -813,6 +813,99 @@ class CliTests(unittest.TestCase):
         self.assertEqual(preserved["developer"]["cli"], "claude")
         self.assertEqual(preserved["developer"]["model"], "claude-sonnet")
 
+    def test_resume_reviewer_opens_dev_cli_while_reviewing_in_vscode(self) -> None:
+        wf = self.proj / ".workflow"
+        wf.mkdir(parents=True, exist_ok=True)
+        (wf / "requirement.md").write_text("# App\n", encoding="utf-8")
+        (self.proj / "app.py").write_text("print('hi')\n", encoding="utf-8")
+        coordinator.atomic_write_json(
+            wf / ".dev_session.json",
+            {"active": False, "developer_session_id": "dev-sid-123"},
+        )
+        coordinator.transition_session_state(
+            wf,
+            coordinator.STATE_INTERRUPTED,
+            iteration=1,
+            interrupted_from=coordinator.STATE_REVIEW_PENDING,
+            active_role="reviewer",
+            developer={"cli": "codex", "executable": "codex.exe", "model": "", "reasoning_effort": ""},
+            reviewer={"cli": "codex", "executable": "codex.exe", "model": "", "reasoning_effort": ""},
+        )
+
+        # User switched reviewer from codex -> gemini and clicks Resume Reviewer
+        with (
+            mock.patch.object(
+                coordinator,
+                "resolve_role_runtime",
+                side_effect=[
+                    (providers.CodexAdapter(), "codex.exe", {"cli": "codex", "executable": "codex.exe", "model": "", "reasoning_effort": ""}),
+                    (providers.GeminiCLIAdapter(), "gemini.cmd", {"cli": "gemini", "executable": "gemini.cmd", "model": "", "reasoning_effort": ""}),
+                ],
+            ),
+            mock.patch.object(a2a_toggle, "is_bridge_alive", return_value=True),
+            mock.patch(
+                "codex_stop_review.delegate_to_vscode_bridge",
+                autospec=True,
+                return_value={"request_id": "r1", "async": True},
+            ) as mock_bridge,
+            mock.patch.object(a2a_toggle, "_launch_interactive_dev_loop", return_value=0) as mock_dev,
+        ):
+            rc, _, err = self._run_cli("resume", "--workdir", str(self.proj))
+
+        self.assertEqual(rc, 0, msg=err)
+        self.assertTrue(mock_bridge.called)
+        b_kwargs = mock_bridge.call_args.kwargs
+        self.assertTrue(b_kwargs["async_handoff"])
+        self.assertFalse(b_kwargs["resume_session"])
+        self.assertTrue(mock_dev.called)
+        d_kwargs = mock_dev.call_args.kwargs
+        self.assertTrue(d_kwargs["resume_last"])
+        self.assertEqual(d_kwargs["initial_prompt"], "")
+        self.assertTrue(d_kwargs["review_in_progress"])
+        self.assertEqual(
+            json.loads((wf / ".hook_state.json").read_text(encoding="utf-8")),
+            {"iteration": 1},
+        )
+
+        # Verify _launch_interactive_dev_loop(review_in_progress=True) preserves review state & dev_session_id
+        coordinator.transition_session_state(
+            wf,
+            coordinator.STATE_REVIEW_PENDING,
+            iteration=1,
+            request_id="req-keep-1",
+            active_role="reviewer",
+        )
+        coordinator.atomic_write_json(
+            wf / ".review_pending",
+            {"request_id": "req-keep-1", "iteration": 1, "reviewer_cli": "gemini", "timestamp": 1.0},
+        )
+        with (
+            mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as mock_run,
+            mock.patch.object(a2a_toggle, "_enable_a2a_flags"),
+        ):
+            rc_dev = a2a_toggle._launch_interactive_dev_loop(
+                self.proj,
+                {"version": 2, "developer": {"cli": "codex"}, "reviewer": {"cli": "gemini"}},
+                providers.CodexAdapter(),
+                "codex.exe",
+                {"cli": "codex", "executable": "codex.exe", "model": "", "reasoning_effort": ""},
+                providers.GeminiCLIAdapter(),
+                {"cli": "gemini", "executable": "gemini.cmd", "model": "", "reasoning_effort": ""},
+                max_iterations=0,
+                timeout=300,
+                initial_prompt="",
+                resume_last=True,
+                start_iteration=1,
+                review_in_progress=True,
+            )
+        self.assertEqual(rc_dev, 0)
+        launched_cmd = mock_run.call_args[0][0]
+        self.assertEqual(launched_cmd[:3], ["codex.exe", "resume", "--last"])
+        st_after = coordinator.load_session_state(wf)
+        self.assertEqual(st_after["state"], coordinator.STATE_REVIEW_PENDING)
+        self.assertEqual(st_after["active_role"], "reviewer")
+        self.assertTrue((wf / ".review_pending").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
