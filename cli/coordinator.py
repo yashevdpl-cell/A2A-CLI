@@ -1801,6 +1801,7 @@ def build_codex_prompt(
     parts.append(
         "Generate test cases from '.workflow/requirement.md' and save them ONLY under "
         "'.workflow/generated_tests/' (keep generated tests separate from application source code). "
+        "Update or remove any obsolete pre-fix assertions in '.workflow/generated_tests/' that contradict current requirements so stale tests do not block approval. "
         "Do NOT modify any application source files."
     )
     test_cmd = str(config.get("test_command", "")).strip()

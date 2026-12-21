@@ -733,6 +733,27 @@ def _handle_interactive_reviewer_turn(
             ],
         }
 
+    if (
+        audit.get("verdict") == "approved"
+        and not audit.get("issues")
+        and not hook_input.get("stop_hook_active", False)
+    ):
+        tests_ok, test_reason = coordinator.has_valid_test_evidence(audit.get("tests_run"))
+        if not tests_ok:
+            retry_decision = "continue" if protocol == "agy" else "block"
+            log(
+                f"Interactive {rev_cli} returned approved with empty issues but invalid/failing tests_run "
+                f"({test_reason}); bouncing once to Reviewer."
+            )
+            return 0, format_hook_response(
+                retry_decision,
+                f"Approval blocked because tests_run is failing or invalid ({test_reason}). "
+                "If those failures are obsolete pre-fix assertions in '.workflow/generated_tests/', "
+                "update or remove them and re-run tests so exit_code=0 and failed=0 before approving; "
+                "if real application defects remain, set verdict='changes_requested' and list them in 'issues'.",
+                protocol=protocol,
+            )
+
     pending_file.unlink(missing_ok=True)
     pre_snapshot = None
     ext_snap_file = coordinator._external_backup_dir(project_root, request_id=request_id) / "_snapshot.json"

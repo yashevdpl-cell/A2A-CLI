@@ -1811,6 +1811,78 @@ class HooksAndIpcTests(unittest.TestCase):
         self.assertEqual(seen_resume, [False])
         inj_mock.assert_called_once()
 
+    def test_interactive_reviewer_approved_with_failing_tests_bounces_once(self) -> None:
+        (self.root / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (self.wf / "requirement.md").write_text("# Req\n", encoding="utf-8")
+        pending = self.wf / ".review_pending"
+        coordinator.atomic_write_json(
+            pending,
+            {"request_id": "bounce-1", "iteration": 8, "reviewer_cli": "codex", "timestamp": time.time()},
+        )
+        coordinator.atomic_write_json(
+            self.wf / ".pre_review_snapshot.json",
+            coordinator.compute_file_snapshot(self.root),
+        )
+
+        bad_msg = json.dumps(
+            {
+                "verdict": "approved",
+                "summary": "App passes; 5 stale assertions failed.",
+                "tests_run": {
+                    "command": "node --test",
+                    "exit_code": 1,
+                    "executed": 33,
+                    "passed": 28,
+                    "failed": 5,
+                    "notes": "Obsolete tests failed.",
+                },
+                "issues": [],
+            }
+        )
+        rc1, resp1 = codex_stop_review._handle_interactive_reviewer_turn(
+            {"last_assistant_message": bad_msg, "stop_hook_active": False},
+            self.root,
+            self.wf,
+            pending,
+            protocol="codex",
+            reviewer_cli="codex",
+        )
+        self.assertEqual(rc1, 0)
+        self.assertEqual((resp1 or {}).get("decision"), "block")
+        self.assertIn(".workflow/generated_tests/", (resp1 or {}).get("reason", ""))
+        self.assertTrue(pending.exists())
+        self.assertFalse((self.wf / ".review_done_bounce-1.json").exists())
+
+        # On retry after Reviewer cleans stale tests and passes, approval succeeds cleanly
+        good_msg = json.dumps(
+            {
+                "verdict": "approved",
+                "summary": "All tests pass.",
+                "tests_run": {
+                    "command": "node --test",
+                    "exit_code": 0,
+                    "executed": 28,
+                    "passed": 28,
+                    "failed": 0,
+                    "notes": "Clean.",
+                },
+                "issues": [],
+            }
+        )
+        rc2, resp2 = codex_stop_review._handle_interactive_reviewer_turn(
+            {"last_assistant_message": good_msg, "stop_hook_active": True},
+            self.root,
+            self.wf,
+            pending,
+            protocol="codex",
+            reviewer_cli="codex",
+        )
+        self.assertEqual(rc2, 0)
+        self.assertIsNone(resp2)
+        self.assertFalse(pending.exists())
+        done_data = json.loads((self.wf / ".review_done_bounce-1.json").read_text(encoding="utf-8"))
+        self.assertEqual(done_data["verdict"], "approved")
+
 
 if __name__ == "__main__":
     unittest.main()
