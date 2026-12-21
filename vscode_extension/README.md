@@ -22,7 +22,7 @@ Pair **any** AI coding CLI as **Developer** with **any** other CLI as **Reviewer
 
 ```text
   ╭───────────────────────────────────────────────────────────────────────────────────╮
-  │  ◆ A2A STUDIO  ·  MULTI-CLI SPLIT-TERMINAL ORCHESTRATOR  ·  v0.2.11               │
+  │  ◆ A2A STUDIO  ·  MULTI-CLI SPLIT-TERMINAL ORCHESTRATOR  ·  v0.2.13               │
   ├───────────────────────────────────────────────────────────────────────────────────┤
   │                                                                                   │
   │   ┌─────────────────────────┐    Request IPC     ┌─────────────────────────┐      │
